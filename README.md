@@ -83,6 +83,8 @@ data := comment.Data{
 | `PreviousTaggingPolicyResults` | `[]*event.TaggingPolicyResult` | Tagging policy results from the previous run. |
 | `GuardrailResults` | `[]*event.GuardrailResult` | Guardrail results for the current run. |
 | `PreviousGuardrailResults` | `[]*event.GuardrailResult` | Guardrail results from the previous run. |
+| `LLMCallSites` | `[]LLMCallSite` | LLM call sites in the compared projects on head. The comment lists the ones the PR adds or changes. |
+| `PreviousLLMCallSites` | `[]LLMCallSite` | LLM call sites in the same projects on the base branch. |
 
 #### `comment.ProjectResult` fields
 
@@ -114,9 +116,16 @@ result, err := gh.PostComment(ctx, body, vcs.BehaviorUpdate)
 ### 4. Post inline annotations (optional)
 
 ```go
-annotations := comment.BuildAnnotations(data) // new policy failures with a file + line
-// Drop any whose line is not in the PR diff, then:
-result, err := gh.PostAnnotations(ctx, annotations)
+all := comment.BuildAnnotations(data) // new policy failures, then added or changed LLM call sites
+// Keep those on a line the PR diff changes. An LLM call-site annotation moves
+// to its FallbackPath/FallbackLine when its own line didn't change, and those
+// that land on one line merge.
+annotations := comment.PlaceAnnotations(all, changedInDiff)
+failingKeys := make([]string, 0, len(all))
+for _, a := range all {
+	failingKeys = append(failingKeys, a.Key)
+}
+result, err := gh.PostAnnotations(ctx, annotations, failingKeys)
 ```
 
 - GitHub: PR review comments on `github.Options.HeadSHA`. Threads whose failure is gone are resolved.

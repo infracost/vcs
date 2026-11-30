@@ -227,6 +227,100 @@ func renderCases() []renderTestCase {
 			goldenFile: "governance_ai.md",
 		},
 		{
+			// The call-site section right after the governance table, with a
+			// deprecated-models failure on one of the calls.
+			name:           "governance_ai_llm_call_sites",
+			maxCommentSize: 65000,
+			data: Data{
+				SupportsBotCommands: true,
+				Currency:            "USD",
+				TotalMonthlyCost:    rat.New(100),
+				RepoURL:             "https://github.com/my-org/my-repo",
+				CommitSHA:           "def456",
+				AIPolicyResults: []*provider.FinopsPolicyResult{
+					{
+						PolicyName:                  "Deprecated models",
+						PolicySlug:                  "ai-deprecated-models",
+						PolicyMessage:               "Flags LLM calls to a model that's deprecated or retired.",
+						BlockPullRequest:            true,
+						IncludeInPullRequestComment: true,
+						FailingResources: []*provider.FinopsPolicyFailingResource{
+							{
+								Id:           "app/chat.py:12",
+								CauseAddress: "app/chat.py:12",
+								Path:         "app/chat.py",
+								StartLine:    12,
+								ProjectNames: []string{"app"},
+								Issues: []*provider.FinopsResourceIssue{
+									{Description: "`gpt-4-0613` is retired. Use `gpt-4.1` instead."},
+								},
+							},
+						},
+					},
+				},
+				LLMCallSites: []LLMCallSite{
+					{ProjectName: "app", Address: `model_call["app/chat.py"]["<module>"]["chat.completions.create"][0]`, Filename: "app/chat.py", StartLine: 12, Provider: "openai", Channel: "direct", Model: "gpt-4-0613", ModelSource: "literal", Resolved: true},
+					{ProjectName: "app", Address: `model_call["app/jobs.py"]["<module>"]["messages.create"][0]`, Filename: "app/jobs.py", StartLine: 7, Provider: "anthropic", Channel: "direct", ModelExpression: `os.environ["CHAT_MODEL"]`, ModelSource: "env:CHAT_MODEL"},
+				},
+			},
+			goldenFile: "governance_ai_llm_call_sites.md",
+		},
+		{
+			// Added, changed and unresolved call sites. A call that only moved
+			// and one the PR removed are left out.
+			name:           "llm_call_sites",
+			maxCommentSize: 65000,
+			data: Data{
+				SupportsBotCommands: true,
+				Currency:            "USD",
+				TotalMonthlyCost:    rat.Zero,
+				RepoURL:             "https://github.com/my-org/my-repo",
+				CommitSHA:           "def456",
+				LLMCallSites: []LLMCallSite{
+					{ProjectName: "app", Address: `model_call["app/chat.py"]["<module>"]["messages.create"][0]`, Filename: "app/chat.py", StartLine: 12, Provider: "anthropic", Channel: "direct", Model: "claude-sonnet-4-5", ModelSource: "literal", Resolved: true},
+					{ProjectName: "app", Address: `model_call["app/chat.py"]["Chat.run"]["chat.completions.create"][0]`, Filename: "app/chat.py", StartLine: 40, Provider: "openrouter", Channel: "proxy", Model: "gpt-4.1", ModelFilename: "app/.env", ModelStartLine: 3, ModelSource: "env:OPENAI_MODEL", Resolved: true},
+					{ProjectName: "app", Address: `model_call["app/jobs.py"]["<module>"]["messages.create"][0]`, Filename: "app/jobs.py", StartLine: 7, Provider: "anthropic", Channel: "direct", ModelExpression: `os.environ["CHAT_MODEL"]`, ModelSource: "env:CHAT_MODEL"},
+					{ProjectName: "app", Address: `model_call["lib/llm.py"]["ask"]["invoke_model"][0]`, Filename: "lib/llm.py", StartLine: 30, Provider: "bedrock", Channel: "proxy", ModelExpression: "settings.model", ModelSource: "unresolved"},
+					{ProjectName: "app", Address: `model_call["app/moved.py"]["<module>"]["messages.create"][0]`, Filename: "app/moved.py", StartLine: 90, Provider: "anthropic", Channel: "direct", Model: "claude-haiku-4-5", ModelSource: "literal", Resolved: true},
+				},
+				PreviousLLMCallSites: []LLMCallSite{
+					{ProjectName: "app", Address: `model_call["app/chat.py"]["Chat.run"]["chat.completions.create"][0]`, Filename: "app/chat.py", StartLine: 40, Channel: "direct", Provider: "openai", Model: "gpt-4o", ModelFilename: "app/.env", ModelStartLine: 3, ModelSource: "env:OPENAI_MODEL", Resolved: true},
+					{ProjectName: "app", Address: `model_call["lib/llm.py"]["ask"]["invoke_model"][0]`, Filename: "lib/llm.py", StartLine: 30, Provider: "bedrock", Channel: "proxy", Model: "amazon.nova-lite-v1:0", ModelSource: "literal", Resolved: true},
+					{ProjectName: "app", Address: `model_call["app/moved.py"]["<module>"]["messages.create"][0]`, Filename: "app/moved.py", StartLine: 12, Provider: "anthropic", Channel: "direct", Model: "claude-haiku-4-5", ModelSource: "literal", Resolved: true},
+					{ProjectName: "app", Address: `model_call["app/gone.py"]["<module>"]["messages.create"][0]`, Filename: "app/gone.py", StartLine: 1, Provider: "anthropic", Channel: "direct", Model: "claude-haiku-4-5", ModelSource: "literal", Resolved: true},
+				},
+			},
+			goldenFile: "llm_call_sites.md",
+		},
+		{
+			// Only a moved call site: nothing to list, so no section.
+			name:           "llm_call_sites_moved_only",
+			maxCommentSize: 65000,
+			data: Data{
+				SupportsBotCommands: true,
+				Currency:            "USD",
+				TotalMonthlyCost:    rat.Zero,
+				LLMCallSites: []LLMCallSite{
+					{ProjectName: "app", Address: "a", Filename: "app/a.py", StartLine: 90, Model: "gpt-4o", Resolved: true},
+				},
+				PreviousLLMCallSites: []LLMCallSite{
+					{ProjectName: "app", Address: "a", Filename: "app/a.py", StartLine: 12, Model: "gpt-4o", Resolved: true},
+				},
+			},
+			goldenFile: "minimal_empty.md",
+		},
+		{
+			name:           "llm_call_sites_truncated",
+			maxCommentSize: 65000,
+			data: Data{
+				SupportsBotCommands: true,
+				Currency:            "USD",
+				TotalMonthlyCost:    rat.Zero,
+				LLMCallSites:        manyLLMCallSites(2*LLMCallSiteLimit + 3),
+			},
+			goldenFile: "llm_call_sites_truncated.md",
+		},
+		{
 			// Same resource address failing the same policy with two distinct
 			// issue-sets across different projects. Should render one resource
 			// header with a per-issue-set "in projects" sub-group (matching the
@@ -1197,6 +1291,30 @@ func failingPolicy(slug, address string) *provider.FinopsPolicyResult {
 			},
 		},
 	}
+}
+
+// manyLLMCallSites returns n added call sites with no repo to link to: half
+// resolved, half not.
+func manyLLMCallSites(n int) []LLMCallSite {
+	sites := make([]LLMCallSite, 0, n)
+	for i := range n {
+		site := LLMCallSite{
+			ProjectName: "app",
+			Address:     fmt.Sprintf("call-%02d", i),
+			Filename:    "app/calls.py",
+			StartLine:   i + 1,
+			Provider:    "openai",
+			Channel:     "direct",
+			ModelSource: "literal",
+		}
+		if i%2 == 0 {
+			site.Model, site.Resolved = "gpt-4o", true
+		} else {
+			site.ModelExpression, site.ModelSource = "settings.model", "unresolved"
+		}
+		sites = append(sites, site)
+	}
+	return sites
 }
 
 func TestRender(t *testing.T) {

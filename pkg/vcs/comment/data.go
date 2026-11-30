@@ -139,6 +139,51 @@ type Data struct {
 	// Each entry represents a budget with its current cost derived from scan resources.
 	// Produced by go-proto's Budgets.Evaluate.
 	BudgetResults []BudgetResult
+
+	// LLMCallSites and PreviousLLMCallSites are the LLM call sites in the
+	// projects this run compares, on head and on the base branch. The comment
+	// lists the ones the PR adds or changes, and BuildAnnotations pins them to
+	// their lines. Pass both sides for the same projects: a project left out
+	// of PreviousLLMCallSites makes every call site in it look added. Go-proto's
+	// code.CallSite carries every field.
+	LLMCallSites         []LLMCallSite
+	PreviousLLMCallSites []LLMCallSite
+}
+
+// LLMCallSite is one place in application code that calls an LLM.
+type LLMCallSite struct {
+	// ProjectName and Address identify the call site across commits. The
+	// address leaves out the line, so a call that only moves keeps it.
+	ProjectName string
+	Address     string
+
+	// Filename is relative to the repository root.
+	Filename  string
+	StartLine int
+
+	// Provider is who the call is sent to, e.g. "openai" or "bedrock", and
+	// Channel the route: "direct", "proxy", or "" when unknown.
+	Provider string
+	Channel  string
+
+	// Model is the model ID, empty when Resolved is false.
+	Model string
+
+	// ModelFilename and ModelStartLine are where the model is set, which may
+	// be another file, such as a .env file. An annotation goes there when the
+	// PR changed the model but not the call's line.
+	ModelFilename  string
+	ModelStartLine int
+
+	// ModelSource is how the model was resolved, e.g. "literal" or
+	// "env:OPENAI_MODEL". ModelExpression is the raw expression, e.g.
+	// "settings.model", shown when the model couldn't be resolved.
+	ModelSource     string
+	ModelExpression string
+
+	// Resolved is whether Infracost resolved the model, and so could check
+	// the call site against AI policies.
+	Resolved bool
 }
 
 // ResourceSummary contains aggregated resource counts across all projects.

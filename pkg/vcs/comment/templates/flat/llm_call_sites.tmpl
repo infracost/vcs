@@ -1,0 +1,28 @@
+{{- define "llmCallSites" }}
+{{- if .LLMCallSitesSentence }}
+
+**{{ .LLMCallSitesSentence }}**
+
+| Call site | Change | Model | Provider | Channel |
+| --- | --- | --- | --- | --- |
+{{- range .LLMCallSiteRows }}
+| {{ .Location }} | {{ .Change }} | {{ .Model }} | {{ .Provider }} | {{ .Channel }} |
+{{- end }}
+{{- if .LLMCallSitesTruncated }}
+| ...and {{ .LLMCallSitesTruncated }} more | | | | |
+{{- end }}
+{{- end }}
+{{- if .UnresolvedLLMCallSitesSentence }}
+
+**{{ .UnresolvedLLMCallSitesSentence }}**
+
+| Call site | Change | Model expression | Model source | Provider | Channel |
+| --- | --- | --- | --- | --- | --- |
+{{- range .UnresolvedLLMCallSiteRows }}
+| {{ .Location }} | {{ .Change }} | {{ .Model }} | {{ .ModelSource }} | {{ .Provider }} | {{ .Channel }} |
+{{- end }}
+{{- if .UnresolvedLLMCallSitesTruncated }}
+| ...and {{ .UnresolvedLLMCallSitesTruncated }} more | | | | | |
+{{- end }}
+{{- end }}
+{{- end }}
