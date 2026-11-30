@@ -12,6 +12,7 @@
 {{- if gt (len .GovernanceTables) 0 }}
 {{- template "governance" . }}
 {{- end }}
+{{- template "llmCallSites" . }}
 
 {{- if .FixedIssuesSentence }}
 {{- template "fixedIssues" . }}

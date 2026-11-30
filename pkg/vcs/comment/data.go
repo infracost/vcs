@@ -6,6 +6,7 @@ import (
 	"github.com/infracost/go-proto/pkg/diagnostic"
 	"github.com/infracost/go-proto/pkg/event"
 	"github.com/infracost/go-proto/pkg/rat"
+	"github.com/infracost/go-proto/pkg/tree/ai/code"
 	"github.com/infracost/proto/gen/go/infracost/provider"
 )
 
@@ -139,6 +140,25 @@ type Data struct {
 	// Each entry represents a budget with its current cost derived from scan resources.
 	// Produced by go-proto's Budgets.Evaluate.
 	BudgetResults []BudgetResult
+
+	// LLMCallSites and PreviousLLMCallSites are the LLM call sites in the
+	// projects this run compares, on head and on the base branch. The comment
+	// lists the ones the PR adds or changes, and BuildAnnotations pins them to
+	// their lines. Pass both sides for the same projects: a project left out
+	// of PreviousLLMCallSites makes every call site in it look added.
+	LLMCallSites         []LLMCallSite
+	PreviousLLMCallSites []LLMCallSite
+}
+
+// LLMCallSite is one place in application code that calls an LLM, in a
+// project. go-proto's code.CallSite carries everything about the call, from
+// tree.CallSitesFromProto; ProjectName says which project it is in.
+type LLMCallSite struct {
+	// ProjectName and the call site's Address identify it across commits. The
+	// address leaves out the line, so it holds across edits that don't add,
+	// remove or reorder same-operation calls in the call's scope.
+	ProjectName string
+	code.CallSite
 }
 
 // ResourceSummary contains aggregated resource counts across all projects.
