@@ -502,9 +502,13 @@ func (data *Data) runURL() string {
 // pullRequestURL links to the PR's page in Infracost Cloud, the only place a
 // blocking guardrail can be unblocked from the dashboard. It's empty when the
 // comment must not link there: cloud is off, the dashboard sent no PR ID, or
-// the org hides dashboard links.
+// the org hides dashboard links. An org that hides links can opt back in to
+// this one link with KeepGuardrailLink.
 func (data *Data) pullRequestURL(utmContent string) string {
-	if !data.CloudEnabled || data.OrgSlug == "" || data.PullRequestID == "" || data.HideDashboardLinks {
+	if data.HideDashboardLinks && !data.KeepGuardrailLink {
+		return ""
+	}
+	if !data.CloudEnabled || data.OrgSlug == "" || data.PullRequestID == "" {
 		return ""
 	}
 	return fmt.Sprintf(

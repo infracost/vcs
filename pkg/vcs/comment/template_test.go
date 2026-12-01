@@ -1588,6 +1588,16 @@ func TestPullRequestURL(t *testing.T) {
 			data: Data{CloudEnabled: true, OrgSlug: "my-org", RepoID: "repo-123", PullRequestID: "pr-789", HideDashboardLinks: true},
 			want: "",
 		},
+		{
+			name: "hidden dashboard links keeps the link when KeepGuardrailLink is set",
+			data: Data{CloudEnabled: true, OrgSlug: "my-org", RepoID: "repo-123", PullRequestID: "pr-789", HideDashboardLinks: true, KeepGuardrailLink: true},
+			want: "https://dashboard.infracost.io/org/my-org/pulls/pr-789?utm_source=pr_comment&utm_content=unblock_guardrail",
+		},
+		{
+			name: "KeepGuardrailLink still needs a pull request id",
+			data: Data{CloudEnabled: true, OrgSlug: "my-org", RepoID: "repo-123", HideDashboardLinks: true, KeepGuardrailLink: true},
+			want: "",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1767,5 +1777,81 @@ func TestRenderGuardrailUnblockLink(t *testing.T) {
 				t.Errorf("want the unblock link on its own line after the blocking guardrail's message:\n%s", got)
 			}
 		})
+	}
+}
+
+// With links hidden, KeepGuardrailLink leaves the unblock link as the only
+// Infracost Cloud link in the comment. Without it, no link remains.
+func TestRenderKeepGuardrailLink(t *testing.T) {
+	var base Data
+	found := false
+	for _, tt := range renderCases() {
+		if tt.name == "guardrail_unblock_link" {
+			base, found = tt.data, true
+		}
+	}
+	if !found {
+		t.Fatal("guardrail_unblock_link render case not found")
+	}
+	base.HideDashboardLinks = true
+	// Turn on the other sources of Infracost Cloud links so they are exercised.
+	base.BaseBranchName = "main"
+	base.UsageAPIEnabled = true
+	base.UsedUsageFile = true
+	base.PreviousFinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("use", "r1", "r2")}
+	base.FinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("use", "r1", "r2")}
+
+	link := "[Unblock in Infracost](https://dashboard.infracost.io/org/my-org/pulls/pr-789?utm_source=pr_comment&utm_content=unblock_guardrail)"
+	for _, keep := range []bool{false, true} {
+		data := base
+		data.KeepGuardrailLink = keep
+		for _, tmpl := range []struct {
+			name string
+			tmpl *template.Template
+		}{{"default", DefaultTemplate}, {"flat", FlatTemplate}, {"flatDetails", FlatDetailsTemplate}} {
+			t.Run(fmt.Sprintf("%s/keep=%v", tmpl.name, keep), func(t *testing.T) {
+				got, err := Render(tmpl.tmpl, 65000, SizeUnitRunes, githubSourceLink, data)
+				if err != nil {
+					t.Fatalf("Render() error: %v", err)
+				}
+				wantLinks := 0
+				if keep {
+					wantLinks = 1
+				}
+				if n := strings.Count(got, link); n != wantLinks {
+					t.Errorf("want %d unblock links, got %d:\n%s", wantLinks, n, got)
+				}
+				// Anything else pointing at Infracost Cloud must stay hidden.
+				rest := strings.ReplaceAll(got, link, "")
+				if strings.Contains(rest, "dashboard.infracost.io") {
+					t.Errorf("a dashboard link other than the unblock link is present:\n%s", rest)
+				}
+			})
+		}
+	}
+}
+
+// KeepGuardrailLink must not re-enable any link other than the unblock link.
+func TestKeepGuardrailLink_OtherLinksStayHidden(t *testing.T) {
+	d := baseData()
+	d.HideDashboardLinks = true
+	d.KeepGuardrailLink = true
+	d.RunID = "run"
+	d.UsageAPIEnabled = true
+	d.UsedUsageFile = true
+	d.PreviousFinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("finops", "x", "y")}
+	d.FinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("finops", "x", "y")}
+
+	if got := d.runURL(); got != "" {
+		t.Errorf("runURL() = %q, want empty", got)
+	}
+	if got := d.usageCostsMessage(); got != "" {
+		t.Errorf("usageCostsMessage() = %q, want empty", got)
+	}
+	if got := d.repoCostsMessage(); strings.Contains(got, "dashboard.infracost.io") {
+		t.Errorf("repoCostsMessage() has a dashboard link: %q", got)
+	}
+	if got := preexistingSentence(d); got != "" {
+		t.Errorf("preexistingSentence() = %q, want empty", got)
 	}
 }
