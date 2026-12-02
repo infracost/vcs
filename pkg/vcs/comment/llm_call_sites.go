@@ -3,6 +3,8 @@ package comment
 import (
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/infracost/go-proto/pkg/tree/ai/code"
 )
@@ -43,32 +45,19 @@ type LLMCallSiteRow struct {
 // (or, when unresolved, its model expression and model source), provider,
 // channel, or whether its model was resolved. A resolved model that is only
 // set somewhere else now, such as moved from a literal into .env with the same
-// value, is not a change. A call that only shifts to another line keeps its
-// address, as long as it doesn't pass another same-operation call in its
-// scope, and is not listed. Call sites the PR removes are not listed either.
+// value, is not a change. Call sites the PR removes are not listed.
 func (data *Data) changedLLMCallSites() (resolved, unresolved []llmCallSiteChange) {
-	previous := make(map[string]LLMCallSite, len(data.PreviousLLMCallSites))
-	for _, site := range data.PreviousLLMCallSites {
-		// Like head below, a duplicate keeps the first entry.
-		if key := llmCallSiteKey(site); !hasKey(previous, key) {
-			previous[key] = site
-		}
-	}
+	head := uniqueLLMCallSites(data.LLMCallSites)
+	base := uniqueLLMCallSites(data.PreviousLLMCallSites)
+	past := matchLLMCallSites(head, base, data.ChangedLine)
 
-	seen := make(map[string]bool, len(data.LLMCallSites))
-	for _, site := range data.LLMCallSites {
-		key := llmCallSiteKey(site)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-
+	for i, site := range head {
 		change := llmCallSiteChange{Site: site}
-		if past, ok := previous[key]; ok {
-			if !llmCallSiteDiffers(past, site) {
+		if p := past[i]; p != nil {
+			if !llmCallSiteDiffers(*p, site) {
 				continue
 			}
-			change.Past = &past
+			change.Past = p
 		}
 
 		if site.Resolved {
@@ -83,6 +72,182 @@ func (data *Data) changedLLMCallSites() (resolved, unresolved []llmCallSiteChang
 	return resolved, unresolved
 }
 
+// uniqueLLMCallSites keeps the first call site for each key.
+func uniqueLLMCallSites(sites []LLMCallSite) []LLMCallSite {
+	seen := make(map[string]bool, len(sites))
+	out := make([]LLMCallSite, 0, len(sites))
+	for _, site := range sites {
+		key := llmCallSiteKey(site)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, site)
+	}
+	return out
+}
+
+// matchLLMCallSites returns, for each head call site, the base call site it
+// is, or nil when the PR adds it. Call sites are matched by address.
+//
+// Inserting a call above another of the same operation shifts the other's
+// index. So when changed is set and a call that would be added by address is
+// on an unchanged line, the group is re-paired with insertedLLMCallSites.
+func matchLLMCallSites(head, base []LLMCallSite, changed func(path string, line int) bool) []*LLMCallSite {
+	byKey := make(map[string]*LLMCallSite, len(base))
+	for i := range base {
+		byKey[llmCallSiteKey(base[i])] = &base[i]
+	}
+	past := make([]*LLMCallSite, len(head))
+	for i, site := range head {
+		past[i] = byKey[llmCallSiteKey(site)]
+	}
+	if changed == nil {
+		return past
+	}
+
+	headGroups, baseGroups := llmCallSiteGroups(head), llmCallSiteGroups(base)
+	for group, h := range headGroups {
+		b := baseGroups[group]
+		if len(b) == 0 || len(h) <= len(b) {
+			continue
+		}
+		headSites := make([]LLMCallSite, len(h))
+		for k, i := range h {
+			headSites[k] = head[i]
+		}
+		if !anyUnchanged(headSites[len(b):], changed) {
+			continue
+		}
+		baseSites := make([]LLMCallSite, len(b))
+		for k, i := range b {
+			baseSites[k] = base[i]
+		}
+		added, ok := insertedLLMCallSites(headSites, baseSites, changed)
+		if !ok {
+			continue
+		}
+		next := 0
+		for k, i := range h {
+			if added[k] {
+				past[i] = nil
+				continue
+			}
+			past[i] = &base[b[next]]
+			next++
+		}
+	}
+	return past
+}
+
+// anyUnchanged reports whether any of sites is on an unchanged line.
+func anyUnchanged(sites []LLMCallSite, changed func(path string, line int) bool) bool {
+	for _, site := range sites {
+		if !changed(site.Filename, int(site.StartLine)) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxLLMCallSiteChoices caps the picks insertedLLMCallSites tries.
+const maxLLMCallSiteChoices = 1000
+
+// insertedLLMCallSites picks which of a group's head calls the PR adds, from
+// those on changed lines. It takes the pick that leaves the fewest differences
+// when the rest are matched to base in order, earliest first on a tie. ok is
+// false when there are too few candidates or too many picks.
+func insertedLLMCallSites(head, base []LLMCallSite, changed func(path string, line int) bool) (added []bool, ok bool) {
+	var candidates []int
+	for k, site := range head {
+		if changed(site.Filename, int(site.StartLine)) {
+			candidates = append(candidates, k)
+		}
+	}
+	extra := len(head) - len(base)
+	if len(candidates) < extra || choices(len(candidates), extra) > maxLLMCallSiteChoices {
+		return nil, false
+	}
+
+	best, bestCost := []bool(nil), -1
+	pick := make([]bool, len(head))
+	var try func(from, left int)
+	try = func(from, left int) {
+		if left == 0 {
+			cost, next := 0, 0
+			for k, site := range head {
+				if pick[k] {
+					continue
+				}
+				if llmCallSiteDiffers(base[next], site) {
+					cost++
+				}
+				next++
+			}
+			if bestCost < 0 || cost < bestCost {
+				best, bestCost = append([]bool(nil), pick...), cost
+			}
+			return
+		}
+		for c := from; c <= len(candidates)-left; c++ {
+			pick[candidates[c]] = true
+			try(c+1, left-1)
+			pick[candidates[c]] = false
+		}
+	}
+	try(0, extra)
+	return best, true
+}
+
+// choices is n choose k, stopping once it passes maxLLMCallSiteChoices.
+func choices(n, k int) int {
+	c := 1
+	for i := 0; i < k; i++ {
+		c = c * (n - i) / (i + 1)
+		if c > maxLLMCallSiteChoices {
+			return c
+		}
+	}
+	return c
+}
+
+// llmCallSiteGroups returns sites' positions by group, in index order.
+func llmCallSiteGroups(sites []LLMCallSite) map[string][]int {
+	type member struct{ pos, index int }
+	members := map[string][]member{}
+	for i, site := range sites {
+		if group, index, ok := llmCallSiteGroup(site); ok {
+			members[group] = append(members[group], member{i, index})
+		}
+	}
+	groups := make(map[string][]int, len(members))
+	for group, m := range members {
+		sort.SliceStable(m, func(a, b int) bool { return m[a].index < m[b].index })
+		positions := make([]int, len(m))
+		for k := range m {
+			positions[k] = m[k].pos
+		}
+		groups[group] = positions
+	}
+	return groups
+}
+
+// llmCallSiteGroup splits an address such as
+// model_call["app/main.py"]["Service.run"]["messages.create"][2] into its
+// group (project, scope and operation) and index.
+func llmCallSiteGroup(site LLMCallSite) (group string, index int, ok bool) {
+	address := site.Address
+	open := strings.LastIndex(address, "[")
+	if open < 0 || !strings.HasSuffix(address, "]") {
+		return "", 0, false
+	}
+	index, err := strconv.Atoi(address[open+1 : len(address)-1])
+	if err != nil || index < 0 {
+		return "", 0, false
+	}
+	return site.ProjectName + "\x00" + address[:open], index, true
+}
+
 // llmCallSiteKey identifies a call site across commits. A call site with no
 // address, which the parser never emits, falls back to its file and line.
 func llmCallSiteKey(site LLMCallSite) string {
@@ -90,11 +255,6 @@ func llmCallSiteKey(site LLMCallSite) string {
 		return fmt.Sprintf("%s\x00%s:%d", site.ProjectName, site.Filename, site.StartLine)
 	}
 	return site.ProjectName + "\x00" + site.Address
-}
-
-func hasKey(m map[string]LLMCallSite, key string) bool {
-	_, ok := m[key]
-	return ok
 }
 
 func llmCallSiteDiffers(past, current LLMCallSite) bool {

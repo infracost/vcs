@@ -42,7 +42,7 @@ func (a *Azure) PostAnnotations(ctx context.Context, annotations []comment.Annot
 
 	for _, an := range annotations {
 		if t, ok := existing[an.Key]; ok {
-			if t.status == "fixed" || t.status == "closed" {
+			if (t.status == "fixed" || t.status == "closed") && an.Reopens() {
 				if err := a.callSetThreadStatus(ctx, t.id, "active"); err != nil {
 					return res, err
 				}

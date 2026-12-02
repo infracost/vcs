@@ -293,7 +293,7 @@ func TestPlaceAnnotations(t *testing.T) {
 		}
 	}
 
-	got := PlaceAnnotations([]Annotation{
+	got, failingKeys := PlaceAnnotations([]Annotation{
 		policy,
 		offDiffPolicy,
 		// On its own changed line, though its model line changed too.
@@ -317,6 +317,9 @@ func TestPlaceAnnotations(t *testing.T) {
 	}
 	merged := annotationKey("llm-call-sites", "env-1\x00env-2", "app/.env")
 	equal(t, []string{"policy", "own", merged, "env-alone"}, keys, "keys")
+	// The merged members' own keys aren't failing, so a thread one of them
+	// had alone is resolved. Dropped annotations' keys stay failing.
+	equal(t, []string{"policy", "policy-off", "own", "env-alone", "dropped", "no-fallback", "held", merged}, failingKeys, "failingKeys")
 
 	equal(t, "app/a.py", got[1].Path, "got[1].Path")
 	equal(t, []string{"**Model:** `gpt-4.1` (was `gpt-4o`)"}, got[1].Lines, "got[1].Lines")
@@ -339,7 +342,7 @@ func TestPlaceAnnotationsMergedUnresolvedTitle(t *testing.T) {
 	resolved := Annotation{Kind: AnnotationLLMCallSite, Path: "app/a.py", Line: 1, FallbackPath: "app/.env", FallbackLine: 3, Title: "🤖 LLM call site changed", Key: "a"}
 	unresolved := Annotation{Kind: AnnotationLLMCallSite, Path: "app/b.py", Line: 1, FallbackPath: "app/.env", FallbackLine: 3, Title: unresolvedIcon + " LLM call site changed, model unresolved", Key: "b"}
 
-	got := PlaceAnnotations([]Annotation{resolved, unresolved}, inDiff)
+	got, _ := PlaceAnnotations([]Annotation{resolved, unresolved}, inDiff)
 	if len(got) != 1 {
 		t.Fatalf("len(got) = %d, want 1", len(got))
 	}
@@ -357,5 +360,163 @@ func TestLLMCallSiteAnnotationKeyUnnamedChannel(t *testing.T) {
 	}
 	if llmCallSiteAnnotationKey(unknown) == llmCallSiteAnnotationKey(newer) {
 		t.Errorf("the key should change with the channel, as the comparison does")
+	}
+}
+
+func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
+	const scope = `model_call["app/a.py"]["run"]["chat.completions.create"]`
+	at := func(index, line int, model string) LLMCallSite {
+		return callSite(fmt.Sprintf("%s[%d]", scope, index), "app/a.py", line, model)
+	}
+	onLines := func(lines ...int) func(string, int) bool {
+		return func(path string, line int) bool {
+			for _, l := range lines {
+				if path == "app/a.py" && line == l {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	type row struct {
+		Line  int64
+		Added bool
+	}
+	rows := func(changes []llmCallSiteChange) []row {
+		out := make([]row, 0, len(changes))
+		for _, c := range changes {
+			out = append(out, row{c.Site.StartLine, c.added()})
+		}
+		return out
+	}
+
+	tests := []struct {
+		name    string
+		head    []LLMCallSite
+		base    []LLMCallSite
+		changed func(string, int) bool
+		want    []row
+	}{
+		{
+			// The new call takes the old one's index, and the old one moves to
+			// line 25 at index 1.
+			name:    "same model above",
+			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
+			changed: onLines(20, 21, 22, 23, 24),
+			want:    []row{{20, true}},
+		},
+		{
+			name:    "other model above",
+			head:    []LLMCallSite{at(0, 20, "gpt-4.1"), at(1, 25, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
+			changed: onLines(20, 21, 22, 23, 24),
+			want:    []row{{20, true}},
+		},
+		{
+			name:    "below, as before",
+			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4.1")},
+			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
+			changed: onLines(25),
+			want:    []row{{25, true}},
+		},
+		{
+			// A call inserted at the top, and the next one's arguments edited
+			// on its line. The last call is unchanged, so address matching
+			// is wrong. Taking the new call leaves nothing differing.
+			name:    "fewest differences",
+			head:    []LLMCallSite{at(0, 10, "claude-sonnet-4"), at(1, 15, "gpt-4o"), at(2, 20, "claude-sonnet-4")},
+			base:    []LLMCallSite{at(0, 15, "gpt-4o"), at(1, 20, "claude-sonnet-4")},
+			changed: onLines(10, 15),
+			want:    []row{{10, true}},
+		},
+		{
+			// A call appended below, and the existing one's model changed.
+			// Address matching is right, so it is kept.
+			name:    "append below and edit",
+			head:    []LLMCallSite{at(0, 10, "gpt-4.1"), at(1, 20, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o")},
+			changed: onLines(10, 20),
+			want:    []row{{10, false}, {20, true}},
+		},
+		{
+			name:    "append below and edit, without the diff",
+			head:    []LLMCallSite{at(0, 10, "gpt-4.1"), at(1, 20, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o")},
+			changed: nil,
+			want:    []row{{10, false}, {20, true}},
+		},
+		{
+			name:    "without the diff, by address",
+			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
+			changed: nil,
+			want:    []row{{25, true}},
+		},
+		{
+			// Too few calls on changed lines for the extra one: by address.
+			name:    "diff doesn't cover it",
+			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
+			changed: onLines(),
+			want:    []row{{25, true}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := Data{LLMCallSites: tt.head, PreviousLLMCallSites: tt.base, ChangedLine: tt.changed}
+			resolved, unresolved := data.changedLLMCallSites()
+			equal(t, tt.want, rows(append(resolved, unresolved...)), "rows")
+		})
+	}
+}
+
+func TestChangedLLMCallSitesGroupsByScopeAndProject(t *testing.T) {
+	// The other scope's and the other project's calls don't count towards
+	// this group, and an address without an index is matched by address.
+	a := callSite(`model_call["app/a.py"]["run"]["create"][0]`, "app/a.py", 20, "gpt-4o")
+	inserted := callSite(`model_call["app/a.py"]["run"]["create"][0]`, "app/a.py", 10, "gpt-4o")
+	shifted := callSite(`model_call["app/a.py"]["run"]["create"][1]`, "app/a.py", 20, "gpt-4o")
+	other := callSite(`model_call["app/a.py"]["other"]["create"][0]`, "app/a.py", 40, "gpt-4o")
+	otherProject := shifted
+	otherProject.ProjectName = "api"
+	noIndex := callSite("custom", "app/b.py", 3, "gpt-4o")
+
+	data := Data{
+		LLMCallSites:         []LLMCallSite{inserted, shifted, other, otherProject, noIndex},
+		PreviousLLMCallSites: []LLMCallSite{a, other, noIndex},
+		ChangedLine:          func(path string, line int) bool { return path == "app/a.py" && line == 10 },
+	}
+	resolved, _ := data.changedLLMCallSites()
+	var got []string
+	for _, c := range resolved {
+		got = append(got, fmt.Sprintf("%s %s:%d", c.Site.ProjectName, c.Site.Filename, c.Site.StartLine))
+	}
+	equal(t, []string{"app app/a.py:10", "api app/a.py:20"}, got, "listed")
+}
+
+func TestLLMCallSiteGroup(t *testing.T) {
+	for address, want := range map[string]struct {
+		group string
+		index int
+		ok    bool
+	}{
+		`model_call["a.py"]["run"]["create"][2]`:   {"app\x00" + `model_call["a.py"]["run"]["create"]`, 2, true},
+		`model_call["a.py"]["run"]["create"]["x"]`: {"", 0, false},
+		`model_call["a.py"]["run"]["create"][-1]`:  {"", 0, false},
+		"custom": {"", 0, false},
+	} {
+		group, index, ok := llmCallSiteGroup(LLMCallSite{ProjectName: "app", CallSite: code.CallSite{Address: address}})
+		equal(t, want.group, group, address+" group")
+		equal(t, want.index, index, address+" index")
+		equal(t, want.ok, ok, address+" ok")
+	}
+}
+
+func TestChoicesCaps(t *testing.T) {
+	equal(t, 10, choices(5, 2), "choices(5, 2)")
+	equal(t, 1, choices(3, 0), "choices(3, 0)")
+	if c := choices(40, 20); c <= maxLLMCallSiteChoices {
+		t.Errorf("choices(40, 20) = %d, want more than %d", c, maxLLMCallSiteChoices)
 	}
 }

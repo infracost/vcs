@@ -20,6 +20,8 @@ func TestPostAnnotations(t *testing.T) {
 	discussions := []map[string]any{
 		{"id": "keep", "notes": note("k1", 42)},
 		{"id": "stale", "notes": note("gone", 42)},
+		// An LLM call site's thread someone resolved stays resolved.
+		{"id": "note", "notes": []map[string]any{{"body": vcs.AddAnnotationTag("x", tag, "k3"), "resolved": true, "author": map[string]int{"id": 42}}}},
 		{"id": "capped", "notes": note("capped", 42)},
 		{"id": "planted", "notes": note("k2", 7)},
 		{"id": "other", "notes": []map[string]any{{"body": "a human comment"}}},
@@ -58,6 +60,7 @@ func TestPostAnnotations(t *testing.T) {
 
 	res, err := g.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "k1", Path: "main.tf", Line: 1},
+		{Key: "k3", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
 		{Key: "k2", Path: "main.tf", Line: 9, PolicyType: "FinOps", PolicyName: "Use GP3", Address: "aws_ebs_volume.a"},
 	}, []string{"capped"})
 	if err != nil {

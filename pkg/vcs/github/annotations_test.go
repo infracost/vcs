@@ -26,6 +26,8 @@ func TestPostAnnotations(t *testing.T) {
 	threads := []map[string]any{
 		thread("T_keep", "keep", false, false),
 		thread("T_back", "back", true, false),
+		// An LLM call site's thread someone resolved stays resolved.
+		thread("T_note", "note", true, false),
 		thread("T_moved", "moved", false, true),
 		thread("T_gone", "gone", false, false),
 		thread("T_capped", "capped", false, false),
@@ -82,6 +84,7 @@ func TestPostAnnotations(t *testing.T) {
 	res, err := g.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "keep", Path: "main.tf", Line: 1},
 		{Key: "back", Path: "main.tf", Line: 2},
+		{Key: "note", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
 		{Key: "moved", Path: "main.tf", Line: 3, PolicyType: "FinOps", PolicyName: "P"},
 		{Key: "new", Path: "dir/a.tf", Line: 7, PolicyType: "Tagging", PolicyName: "Team tag", Blocking: true},
 		{Key: "bad", Path: "main.tf", Line: 99},

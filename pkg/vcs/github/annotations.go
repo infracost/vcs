@@ -52,7 +52,7 @@ func (g *GitHub) PostAnnotations(ctx context.Context, annotations []comment.Anno
 	for _, a := range annotations {
 		posting[a.Key] = true
 		if t, ok := existing[a.Key]; ok {
-			if t.resolved {
+			if t.resolved && a.Reopens() {
 				if err := g.callResolveThread(ctx, t.id, false); err != nil {
 					return res, err
 				}

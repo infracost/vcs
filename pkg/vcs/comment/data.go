@@ -148,6 +148,15 @@ type Data struct {
 	// of PreviousLLMCallSites makes every call site in it look added.
 	LLMCallSites         []LLMCallSite
 	PreviousLLMCallSites []LLMCallSite
+
+	// ChangedLine optionally reports whether the PR diff adds or changes a
+	// line on head. With it, inserting an LLM call above another of the same
+	// operation in a scope lists the new call, not the one whose index
+	// shifted. Without it, call sites are matched by address alone.
+	//
+	// It can still list the wrong call when a PR inserts a call above another
+	// and edits that one too, or removes a call above another.
+	ChangedLine func(path string, line int) bool
 }
 
 // LLMCallSite is one place in application code that calls an LLM, in a
@@ -155,8 +164,8 @@ type Data struct {
 // tree.CallSitesFromProto; ProjectName says which project it is in.
 type LLMCallSite struct {
 	// ProjectName and the call site's Address identify it across commits. The
-	// address leaves out the line, so it holds across edits that don't add,
-	// remove or reorder same-operation calls in the call's scope.
+	// address leaves out the line but includes the call's index among
+	// same-operation calls in its scope; see Data.ChangedLine.
 	ProjectName string
 	code.CallSite
 }

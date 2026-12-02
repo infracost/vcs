@@ -85,6 +85,7 @@ data := comment.Data{
 | `PreviousGuardrailResults` | `[]*event.GuardrailResult` | Guardrail results from the previous run. |
 | `LLMCallSites` | `[]LLMCallSite` | LLM call sites in the compared projects on head: each project's name with go-proto's `code.CallSite`, from `tree.CallSitesFromProto`. The comment lists the ones the PR adds or changes. |
 | `PreviousLLMCallSites` | `[]LLMCallSite` | LLM call sites in the same projects on the base branch. |
+| `ChangedLine` | `func(path string, line int) bool` | Optional. Whether the PR diff adds or changes a line on head. Helps tell an inserted LLM call from one whose index shifted. |
 
 #### `comment.ProjectResult` fields
 
@@ -120,13 +121,11 @@ all := comment.BuildAnnotations(data) // new policy failures, then added or chan
 // Keep those on a line the PR diff changes. An LLM call-site annotation moves
 // to its FallbackPath/FallbackLine when its own line didn't change, and those
 // that land on one line merge.
-annotations := comment.PlaceAnnotations(all, changedInDiff)
-failingKeys := make([]string, 0, len(all))
-for _, a := range all {
-	failingKeys = append(failingKeys, a.Key)
-}
+annotations, failingKeys := comment.PlaceAnnotations(all, changedInDiff)
 result, err := gh.PostAnnotations(ctx, annotations, failingKeys)
 ```
+
+`failingKeys` keeps threads open for annotations that weren't posted. Resolved policy threads reopen while the failure remains; LLM call-site threads don't.
 
 - GitHub: PR review comments on `github.Options.HeadSHA`. Threads whose failure is gone are resolved.
 - GitLab: diff discussions. Threads whose failure is gone are resolved.

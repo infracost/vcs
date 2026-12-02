@@ -23,6 +23,13 @@ const (
 	AnnotationLLMCallSite
 )
 
+// Reopens reports whether PostAnnotations reopens the annotation's thread
+// after someone resolves it. Policy failures reopen; LLM call sites report no
+// failure, so they don't.
+func (a Annotation) Reopens() bool {
+	return a.Kind != AnnotationLLMCallSite
+}
+
 // Annotation is a policy failure, or an LLM call site the PR adds or changes,
 // pinned to one line of a file in the PR.
 type Annotation struct {
@@ -146,9 +153,12 @@ func BuildAnnotations(data Data) []Annotation {
 //     has an unresolved model, else 🤖.
 //
 // A merged annotation's key comes from its members' keys, so it changes when
-// they do. Like any posted annotation, it counts as active (see
-// vcs.StillFailing). PlaceAnnotations doesn't cap the number returned.
-func PlaceAnnotations(annotations []Annotation, changed func(path string, line int) bool) []Annotation {
+// they do. PlaceAnnotations doesn't cap the number returned.
+//
+// failingKeys is for PostAnnotations: every key given, except those merged
+// into another annotation, plus the merged keys. A merged call site's earlier
+// thread is then resolved.
+func PlaceAnnotations(annotations []Annotation, changed func(path string, line int) bool) (placed []Annotation, failingKeys []string) {
 	type location struct {
 		path string
 		line int
@@ -190,15 +200,35 @@ func PlaceAnnotations(annotations []Annotation, changed func(path string, line i
 			continue
 		}
 		index[at] = len(out)
-		placed := a
+		p := a
 		if at != (location{a.Path, a.Line}) {
 			// On the model's line, say which call it is about.
-			placed.Path, placed.Line = at.path, at.line
-			placed.Lines = append([]string{"**Call site:** " + llmCallSiteWhere(a)}, a.Lines...)
+			p.Path, p.Line = at.path, at.line
+			p.Lines = append([]string{"**Call site:** " + llmCallSiteWhere(a)}, a.Lines...)
 		}
-		out = append(out, placed)
+		out = append(out, p)
 	}
-	return out
+
+	merged := map[string]bool{}
+	for _, m := range members {
+		if len(m) > 1 {
+			for _, a := range m {
+				merged[a.Key] = true
+			}
+		}
+	}
+	failingKeys = make([]string, 0, len(annotations))
+	for _, a := range annotations {
+		if !merged[a.Key] {
+			failingKeys = append(failingKeys, a.Key)
+		}
+	}
+	for _, a := range out {
+		if len(members[location{a.Path, a.Line}]) > 1 {
+			failingKeys = append(failingKeys, a.Key)
+		}
+	}
+	return out, failingKeys
 }
 
 // mergeLLMCallSiteAnnotations is one annotation at path:line listing the call

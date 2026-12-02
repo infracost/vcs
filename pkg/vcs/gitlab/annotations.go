@@ -46,7 +46,7 @@ func (g *GitLab) PostAnnotations(ctx context.Context, annotations []comment.Anno
 
 	for _, a := range annotations {
 		if t, ok := existing[a.Key]; ok {
-			if t.resolved {
+			if t.resolved && a.Reopens() {
 				if err := g.callResolveDiscussion(ctx, t.id, false); err != nil {
 					return res, err
 				}

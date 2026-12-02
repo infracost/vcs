@@ -22,6 +22,8 @@ func TestPostAnnotations(t *testing.T) {
 	}
 	threads := []map[string]any{
 		thread(1, "fixed", vcs.AddAnnotationTag("x", tag, "back")),
+		// An LLM call site's thread someone resolved stays resolved.
+		thread(6, "fixed", vcs.AddAnnotationTag("x", tag, "note")),
 		thread(2, "active", vcs.AddAnnotationTag("x", tag, "gone")),
 		thread(5, "active", vcs.AddAnnotationTag("x", tag, "capped")),
 		thread(3, "closed", vcs.AddMarkdownTags("main comment", tag, nil)),
@@ -62,6 +64,7 @@ func TestPostAnnotations(t *testing.T) {
 
 	res, err := a.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "back", Path: "main.tf", Line: 1},
+		{Key: "note", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
 		{Key: "new", Path: "dir/main.tf", Line: 7},
 	}, []string{"capped"})
 	if err != nil {
