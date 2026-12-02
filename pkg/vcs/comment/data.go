@@ -25,6 +25,11 @@ type Data struct {
 	// organizations whose engineers have no dashboard access.
 	HideDashboardLinks bool
 
+	// KeepGuardrailLink keeps the "Unblock in Infracost" link on blocking
+	// guardrails when HideDashboardLinks is set. Every other link stays hidden.
+	// It does nothing when HideDashboardLinks is false.
+	KeepGuardrailLink bool
+
 	// UsedUsageFile is true when an infracost-usage.yml was used or configured.
 	// Available from runner's RunMetadata.UsageFilePath != "" || RunMetadata.ConfigFileHasUsageFile.
 	UsedUsageFile bool
