@@ -115,7 +115,9 @@ func (a Annotation) Markdown() string {
 // a new policy failure: failing on head, not on base, and shown in the
 // comment. Resources with no in-repo file and line are skipped. After them
 // comes one per LLM call site the comment lists, so a cap on the number posted
-// keeps the failures; see llmCallSiteAnnotations.
+// keeps the failures; see llmCallSiteAnnotations. A call site can share a line
+// with a policy failure: pass the result to PlaceAnnotations, which drops the
+// call site when the failure is posted there.
 func BuildAnnotations(data Data) []Annotation {
 	finops := finopsAnnotations(data, "FinOps", data.FinOpsPolicyResults, data.PreviousFinOpsPolicyResults)
 	security := finopsAnnotations(data, "Security", data.SecurityPolicyResults, data.PreviousSecurityPolicyResults)
@@ -137,7 +139,7 @@ func BuildAnnotations(data Data) []Annotation {
 		}
 		return out[i].Line < out[j].Line
 	})
-	return append(out, llmCallSiteAnnotations(data, out)...)
+	return append(out, llmCallSiteAnnotations(data)...)
 }
 
 // PlaceAnnotations returns the annotations to post, given which lines the PR
@@ -155,9 +157,9 @@ func BuildAnnotations(data Data) []Annotation {
 // A merged annotation's key comes from its members' keys, so it changes when
 // they do. PlaceAnnotations doesn't cap the number returned.
 //
-// failingKeys is for PostAnnotations: every key given, except those merged
-// into another annotation, plus the merged keys. A merged call site's earlier
-// thread is then resolved.
+// failingKeys is for PostAnnotations: every key given, plus the merged keys,
+// except call sites merged into another annotation or dropped for a policy
+// annotation's line. Their earlier threads are then resolved.
 func PlaceAnnotations(annotations []Annotation, changed func(path string, line int) bool) (placed []Annotation, failingKeys []string) {
 	type location struct {
 		path string
@@ -170,6 +172,8 @@ func PlaceAnnotations(annotations []Annotation, changed func(path string, line i
 		}
 	}
 
+	// gone holds the keys of call sites merged or dropped for a policy line.
+	gone := map[string]bool{}
 	var out []Annotation
 	// members holds the call-site annotations placed at each location, and
 	// index where that location's annotation is in out.
@@ -191,6 +195,7 @@ func PlaceAnnotations(annotations []Annotation, changed func(path string, line i
 			at = location{a.FallbackPath, a.FallbackLine}
 		}
 		if held[at] {
+			gone[a.Key] = true
 			continue
 		}
 
@@ -209,17 +214,16 @@ func PlaceAnnotations(annotations []Annotation, changed func(path string, line i
 		out = append(out, p)
 	}
 
-	merged := map[string]bool{}
 	for _, m := range members {
 		if len(m) > 1 {
 			for _, a := range m {
-				merged[a.Key] = true
+				gone[a.Key] = true
 			}
 		}
 	}
 	failingKeys = make([]string, 0, len(annotations))
 	for _, a := range annotations {
-		if !merged[a.Key] {
+		if !gone[a.Key] {
 			failingKeys = append(failingKeys, a.Key)
 		}
 	}
@@ -261,15 +265,8 @@ func llmCallSiteWhere(a Annotation) string {
 }
 
 // llmCallSiteAnnotations returns one annotation per call site the comment
-// lists, in the comment's order. A call site is skipped when a policy
-// annotation already sits on its line, such as a deprecated-models failure on
-// the call: the failure says more.
-func llmCallSiteAnnotations(data Data, policy []Annotation) []Annotation {
-	taken := make(map[string]bool, len(policy))
-	for _, a := range policy {
-		taken[fmt.Sprintf("%s:%d", a.Path, a.Line)] = true
-	}
-
+// lists, in the comment's order.
+func llmCallSiteAnnotations(data Data) []Annotation {
 	resolved, unresolved := data.changedLLMCallSites()
 	changes := make([]llmCallSiteChange, 0, len(resolved)+len(unresolved))
 	changes = append(changes, resolved...)
@@ -280,7 +277,7 @@ func llmCallSiteAnnotations(data Data, policy []Annotation) []Annotation {
 	for _, c := range changes {
 		site := c.Site
 		line, modelLine := int(site.StartLine), int(site.ModelStartLine)
-		if !annotatable(site.Filename, line) || taken[fmt.Sprintf("%s:%d", site.Filename, line)] {
+		if !annotatable(site.Filename, line) {
 			continue
 		}
 		a := Annotation{

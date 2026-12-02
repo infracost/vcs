@@ -165,7 +165,8 @@ func TestLLMCallSiteAnnotations(t *testing.T) {
 
 	unresolved := unresolvedCallSite("env", "app/b.py", 7, `os.environ["CHAT_MODEL"]`, "env:CHAT_MODEL")
 
-	// A deprecated-models failure on this call's line takes its place.
+	// A deprecated-models failure is on this call's line. Both are built:
+	// PlaceAnnotations decides which is posted.
 	failing := callSite("failing", "app/chat.py", 12, "gpt-4-0613")
 
 	data := Data{
@@ -183,8 +184,8 @@ func TestLLMCallSiteAnnotations(t *testing.T) {
 	}
 
 	got := BuildAnnotations(data)
-	if len(got) != 4 {
-		t.Fatalf("len(got) = %d, want %d", len(got), 4)
+	if len(got) != 5 {
+		t.Fatalf("len(got) = %d, want %d", len(got), 5)
 	}
 
 	// The policy failure comes first, then the call sites by file and line.
@@ -220,6 +221,10 @@ func TestLLMCallSiteAnnotations(t *testing.T) {
 		"**Channel:** direct",
 		"Infracost couldn't resolve this call's model, so it couldn't check the call against your AI policies.",
 	}, got[3].Lines, "got[3].Lines")
+
+	equal(t, AnnotationLLMCallSite, got[4].Kind, "got[4].Kind")
+	equal(t, "app/chat.py", got[4].Path, "got[4].Path")
+	equal(t, 12, got[4].Line, "got[4].Line")
 
 	keys := map[string]bool{}
 	for _, a := range got {
@@ -317,9 +322,10 @@ func TestPlaceAnnotations(t *testing.T) {
 	}
 	merged := annotationKey("llm-call-sites", "env-1\x00env-2", "app/.env")
 	equal(t, []string{"policy", "own", merged, "env-alone"}, keys, "keys")
-	// The merged members' own keys aren't failing, so a thread one of them
-	// had alone is resolved. Dropped annotations' keys stay failing.
-	equal(t, []string{"policy", "policy-off", "own", "env-alone", "dropped", "no-fallback", "held", merged}, failingKeys, "failingKeys")
+	// The merged members' and the held one's own keys aren't failing, so an
+	// earlier thread of theirs is resolved. Annotations off the diff keep
+	// theirs.
+	equal(t, []string{"policy", "policy-off", "own", "env-alone", "dropped", "no-fallback", merged}, failingKeys, "failingKeys")
 
 	equal(t, "app/a.py", got[1].Path, "got[1].Path")
 	equal(t, []string{"**Model:** `gpt-4.1` (was `gpt-4o`)"}, got[1].Lines, "got[1].Lines")
@@ -519,4 +525,47 @@ func TestChoicesCaps(t *testing.T) {
 	if c := choices(40, 20); c <= maxLLMCallSiteChoices {
 		t.Errorf("choices(40, 20) = %d, want more than %d", c, maxLLMCallSiteChoices)
 	}
+}
+
+func TestPlaceAnnotationsPolicyOnCallLine(t *testing.T) {
+	// The PR changes only the model in .env, to a deprecated one. The new AI
+	// failure is on the call's line, which the PR didn't touch.
+	site := callSite("x", "app/chat.py", 40, "gpt-4-0613")
+	site.ModelFilename, site.ModelStartLine, site.ModelSource = "app/.env", 3, "env:CHAT_MODEL"
+	before := site
+	before.Model = "gpt-4o"
+	data := Data{
+		AIPolicyResults: []*provider.FinopsPolicyResult{{
+			PolicyName:                  "Deprecated models",
+			PolicySlug:                  "deprecated-models",
+			IncludeInPullRequestComment: true,
+			FailingResources: []*provider.FinopsPolicyFailingResource{{
+				Id: "x", CauseAddress: "app/chat.py:40", Path: "app/chat.py", StartLine: 40,
+				Issues: []*provider.FinopsResourceIssue{{Description: "`gpt-4-0613` is retired."}},
+			}},
+		}},
+		LLMCallSites:         []LLMCallSite{site},
+		PreviousLLMCallSites: []LLMCallSite{before},
+	}
+	all := BuildAnnotations(data)
+
+	// The failure's line isn't in the diff, so the call site goes to .env.
+	got, _ := PlaceAnnotations(all, func(path string, line int) bool { return path == "app/.env" && line == 3 })
+	if len(got) != 1 {
+		t.Fatalf("len(got) = %d, want 1", len(got))
+	}
+	equal(t, AnnotationLLMCallSite, got[0].Kind, "got[0].Kind")
+	equal(t, "app/.env", got[0].Path, "got[0].Path")
+
+	// When the call's line is in the diff, the failure is posted there and
+	// the call site isn't. Its key isn't failing, so its thread on .env from
+	// an earlier push is resolved.
+	got, failingKeys := PlaceAnnotations(all, func(path string, line int) bool {
+		return (path == "app/.env" && line == 3) || (path == "app/chat.py" && line == 40)
+	})
+	if len(got) != 1 {
+		t.Fatalf("len(got) = %d, want 1", len(got))
+	}
+	equal(t, AnnotationPolicyFailure, got[0].Kind, "got[0].Kind")
+	equal(t, []string{all[0].Key}, failingKeys, "failingKeys")
 }
