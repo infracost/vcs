@@ -25,7 +25,8 @@ const (
 
 // Reopens reports whether PostAnnotations reopens the annotation's thread
 // after someone resolves it. Policy failures reopen; LLM call sites report no
-// failure, so they don't.
+// failure, so they don't. PostAnnotations still reopens a call site's thread
+// that it resolved itself, when the call site is listed again.
 func (a Annotation) Reopens() bool {
 	return a.Kind != AnnotationLLMCallSite
 }

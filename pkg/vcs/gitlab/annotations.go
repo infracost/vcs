@@ -24,10 +24,14 @@ type annotationThread struct {
 	id       string
 	key      string
 	resolved bool
+	// resolvedByUs is set when the token's user resolved it.
+	resolvedByUs bool
 }
 
 // PostAnnotations opens one diff discussion per annotation. A key that already
 // has a thread is not posted again. Threads whose failure is gone are resolved.
+// A resolved thread is reopened if the annotation reopens, or if this resolved
+// it.
 func (g *GitLab) PostAnnotations(ctx context.Context, annotations []comment.Annotation, failingKeys []string) (vcs.AnnotationResult, error) {
 	threads, err := g.findAnnotationThreads(ctx)
 	if err != nil {
@@ -46,7 +50,7 @@ func (g *GitLab) PostAnnotations(ctx context.Context, annotations []comment.Anno
 
 	for _, a := range annotations {
 		if t, ok := existing[a.Key]; ok {
-			if t.resolved && a.Reopens() {
+			if t.resolved && (a.Reopens() || t.resolvedByUs) {
 				if err := g.callResolveDiscussion(ctx, t.id, false); err != nil {
 					return res, err
 				}
@@ -118,6 +122,9 @@ func (g *GitLab) findAnnotationThreads(ctx context.Context) ([]annotationThread,
 				Author   struct {
 					ID int `json:"id"`
 				} `json:"author"`
+				ResolvedBy *struct {
+					ID int `json:"id"`
+				} `json:"resolved_by"`
 			} `json:"notes"`
 		}
 		apiURL := fmt.Sprintf("%s/discussions?per_page=100&page=%s", g.mrAPIURL(), page)
@@ -134,7 +141,13 @@ func (g *GitLab) findAnnotationThreads(ctx context.Context) ([]annotationThread,
 			if !ok {
 				continue
 			}
-			threads = append(threads, annotationThread{id: d.ID, key: key, resolved: d.Notes[0].Resolved})
+			note := d.Notes[0]
+			threads = append(threads, annotationThread{
+				id:           d.ID,
+				key:          key,
+				resolved:     note.Resolved,
+				resolvedByUs: note.Resolved && note.ResolvedBy != nil && note.ResolvedBy.ID == user.ID,
+			})
 		}
 		page = header.Get("X-Next-Page")
 	}
@@ -142,7 +155,7 @@ func (g *GitLab) findAnnotationThreads(ctx context.Context) ([]annotationThread,
 }
 
 func (g *GitLab) callCreateDiscussion(ctx context.Context, refs diffRefs, a comment.Annotation) error {
-	body := vcs.AddAnnotationTag(a.Markdown(), g.tag, a.Key)
+	body := vcs.AnnotationThreadBody(a, g.tag)
 	reqData := map[string]any{
 		"body": escapeSnippetRefs(body),
 		"position": map[string]any{

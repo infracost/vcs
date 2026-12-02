@@ -20,10 +20,18 @@ func TestPostAnnotations(t *testing.T) {
 	thread := func(id int, status, body string) map[string]any {
 		return threadBy(id, status, body, "BOT-ID")
 	}
+	callSite := func(key string) string {
+		return vcs.AnnotationThreadBody(comment.Annotation{Key: key, Kind: comment.AnnotationLLMCallSite}, tag)
+	}
 	threads := []map[string]any{
 		thread(1, "fixed", vcs.AddAnnotationTag("x", tag, "back")),
 		// An LLM call site's thread someone resolved stays resolved.
-		thread(6, "fixed", vcs.AddAnnotationTag("x", tag, "note")),
+		thread(6, "fixed", callSite("note")),
+		// One this closed is reopened: the call site was listed again, say
+		// after a revert was undone.
+		thread(7, "closed", callSite("note-back")),
+		// One no longer listed is closed, not fixed.
+		thread(8, "active", callSite("note-gone")),
 		thread(2, "active", vcs.AddAnnotationTag("x", tag, "gone")),
 		thread(5, "active", vcs.AddAnnotationTag("x", tag, "capped")),
 		thread(3, "closed", vcs.AddMarkdownTags("main comment", tag, nil)),
@@ -65,16 +73,23 @@ func TestPostAnnotations(t *testing.T) {
 	res, err := a.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "back", Path: "main.tf", Line: 1},
 		{Key: "note", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
+		{Key: "note-back", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 5},
 		{Key: "new", Path: "dir/main.tf", Line: 7},
 	}, []string{"capped"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Posted != 1 || res.Resolved != 1 {
+	if res.Posted != 1 || res.Resolved != 2 {
 		t.Errorf("result = %+v", res)
 	}
-	if statuses["1"] != "active" || statuses["2"] != "fixed" || len(statuses) != 2 {
-		t.Errorf("statuses = %v", statuses)
+	want := map[string]string{"1": "active", "2": "fixed", "7": "active", "8": "closed"}
+	if len(statuses) != len(want) {
+		t.Errorf("statuses = %v, want %v", statuses, want)
+	}
+	for id, status := range want {
+		if statuses[id] != status {
+			t.Errorf("statuses = %v, want %v", statuses, want)
+		}
 	}
 	if len(created) != 1 {
 		t.Fatalf("created %d threads", len(created))

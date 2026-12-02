@@ -125,7 +125,7 @@ annotations, failingKeys := comment.PlaceAnnotations(all, changedInDiff)
 result, err := gh.PostAnnotations(ctx, annotations, failingKeys)
 ```
 
-`failingKeys` keeps threads open for annotations that weren't posted. Resolved policy threads reopen while the failure remains; LLM call-site threads don't.
+`failingKeys` keeps threads open for annotations that weren't posted. Resolved policy threads reopen while the failure remains. LLM call-site threads reopen only if Infracost resolved them, not if someone else did.
 
 - GitHub: PR review comments on `github.Options.HeadSHA`. Threads whose failure is gone are resolved.
 - GitLab: diff discussions. Threads whose failure is gone are resolved.

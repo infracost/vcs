@@ -18,12 +18,40 @@ import (
 type annotationThread struct {
 	id     int64
 	key    string
+	kind   comment.AnnotationKind
 	status string
+}
+
+// Azure doesn't say who resolved a thread, so an LLM call site's thread is
+// resolved as closed, apart from the "Resolve" button's fixed: only closed
+// call-site threads are reopened.
+const (
+	statusFixed  = "fixed"
+	statusClosed = "closed"
+)
+
+func (t annotationThread) resolved() bool {
+	return t.status == statusFixed || t.status == statusClosed
+}
+
+// resolveStatus is the status PostAnnotations resolves the thread with.
+func (t annotationThread) resolveStatus() string {
+	if t.kind == comment.AnnotationLLMCallSite {
+		return statusClosed
+	}
+	return statusFixed
+}
+
+// resolvedByUs reports whether PostAnnotations, rather than a person, most
+// likely resolved the thread.
+func (t annotationThread) resolvedByUs() bool {
+	return t.status == t.resolveStatus()
 }
 
 // PostAnnotations opens one file thread per annotation. A key that already
 // has a thread is not posted again. Threads whose failure is gone are set
-// to "fixed".
+// to "fixed", or "closed" for an LLM call site. A resolved thread is reopened
+// if the annotation reopens, or if this resolved it.
 func (a *Azure) PostAnnotations(ctx context.Context, annotations []comment.Annotation, failingKeys []string) (vcs.AnnotationResult, error) {
 	threads, err := a.findAnnotationThreads(ctx)
 	if err != nil {
@@ -42,7 +70,7 @@ func (a *Azure) PostAnnotations(ctx context.Context, annotations []comment.Annot
 
 	for _, an := range annotations {
 		if t, ok := existing[an.Key]; ok {
-			if (t.status == "fixed" || t.status == "closed") && an.Reopens() {
+			if t.resolved() && (an.Reopens() || t.resolvedByUs()) {
 				if err := a.callSetThreadStatus(ctx, t.id, "active"); err != nil {
 					return res, err
 				}
@@ -69,10 +97,10 @@ func (a *Azure) PostAnnotations(ctx context.Context, annotations []comment.Annot
 	}
 
 	for _, t := range threads {
-		if failing[t.key] || t.status == "fixed" || t.status == "closed" {
+		if failing[t.key] || t.resolved() {
 			continue
 		}
-		if err := a.callSetThreadStatus(ctx, t.id, "fixed"); err != nil {
+		if err := a.callSetThreadStatus(ctx, t.id, t.resolveStatus()); err != nil {
 			return res, err
 		}
 		res.Resolved++
@@ -110,7 +138,8 @@ func (a *Azure) findAnnotationThreads(ctx context.Context) ([]annotationThread, 
 		if !ok {
 			continue
 		}
-		threads = append(threads, annotationThread{id: t.ID, key: key, status: t.Status})
+		kind := vcs.ExtractAnnotationKind(t.Comments[0].Content, a.tag)
+		threads = append(threads, annotationThread{id: t.ID, key: key, kind: kind, status: t.Status})
 	}
 	return threads, nil
 }
@@ -161,7 +190,7 @@ func (a *Azure) latestIteration(ctx context.Context) (int, error) {
 }
 
 func (a *Azure) callCreateFileThread(ctx context.Context, iteration int, an comment.Annotation) error {
-	body := vcs.AddAnnotationTag(an.Markdown(), a.tag, an.Key)
+	body := vcs.AnnotationThreadBody(an, a.tag)
 	reqData := map[string]any{
 		"comments": []map[string]any{
 			{"content": body, "parentCommentId": 0, "commentType": 1},

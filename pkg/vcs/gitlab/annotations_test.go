@@ -17,11 +17,19 @@ func TestPostAnnotations(t *testing.T) {
 	note := func(key string, author int) []map[string]any {
 		return []map[string]any{{"body": vcs.AddAnnotationTag("x", tag, key), "resolved": false, "author": map[string]int{"id": author}}}
 	}
+	resolvedBy := func(notes []map[string]any, user int) []map[string]any {
+		notes[0]["resolved"] = true
+		notes[0]["resolved_by"] = map[string]int{"id": user}
+		return notes
+	}
 	discussions := []map[string]any{
 		{"id": "keep", "notes": note("k1", 42)},
 		{"id": "stale", "notes": note("gone", 42)},
 		// An LLM call site's thread someone resolved stays resolved.
-		{"id": "note", "notes": []map[string]any{{"body": vcs.AddAnnotationTag("x", tag, "k3"), "resolved": true, "author": map[string]int{"id": 42}}}},
+		{"id": "note", "notes": resolvedBy(note("k3", 42), 7)},
+		// One this resolved is reopened: the call site was listed again, say
+		// after a revert was undone.
+		{"id": "note-ours", "notes": resolvedBy(note("k4", 42), 42)},
 		{"id": "capped", "notes": note("capped", 42)},
 		{"id": "planted", "notes": note("k2", 7)},
 		{"id": "other", "notes": []map[string]any{{"body": "a human comment"}}},
@@ -61,6 +69,7 @@ func TestPostAnnotations(t *testing.T) {
 	res, err := g.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "k1", Path: "main.tf", Line: 1},
 		{Key: "k3", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
+		{Key: "k4", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 5},
 		{Key: "k2", Path: "main.tf", Line: 9, PolicyType: "FinOps", PolicyName: "Use GP3", Address: "aws_ebs_volume.a"},
 	}, []string{"capped"})
 	if err != nil {
@@ -82,7 +91,7 @@ func TestPostAnnotations(t *testing.T) {
 	if key, _ := vcs.ExtractAnnotationKey(created[0]["body"].(string), tag); key != "k2" {
 		t.Errorf("body = %q", created[0]["body"])
 	}
-	if len(resolved) != 1 || resolved[0] != "stale?resolved=true" {
+	if len(resolved) != 2 || resolved[0] != "note-ours?resolved=false" || resolved[1] != "stale?resolved=true" {
 		t.Errorf("resolved = %v", resolved)
 	}
 }
