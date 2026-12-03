@@ -17,25 +17,15 @@ func TestPostAnnotations(t *testing.T) {
 	threadBy := func(id, key string, resolved, outdated, ours bool) map[string]any {
 		return map[string]any{
 			"id": id, "isResolved": resolved, "isOutdated": outdated,
-			"comments": map[string]any{"nodes": []map[string]any{{"body": vcs.AddAnnotationTag("x", tag, key), "viewerDidAuthor": ours, "author": map[string]any{"login": "bot"}}}},
+			"comments": map[string]any{"nodes": []map[string]any{{"body": vcs.AddAnnotationTag("x", tag, key), "viewerDidAuthor": ours}}},
 		}
 	}
 	thread := func(id, key string, resolved, outdated bool) map[string]any {
 		return threadBy(id, key, resolved, outdated, true)
 	}
-	resolvedBy := func(thread map[string]any, login string) map[string]any {
-		thread["resolvedBy"] = map[string]any{"login": login}
-		return thread
-	}
 	threads := []map[string]any{
 		thread("T_keep", "keep", false, false),
 		thread("T_back", "back", true, false),
-		// An LLM call site's thread someone resolved stays resolved.
-		resolvedBy(thread("T_note", "note", true, false), "alice"),
-		// One this resolved, as an app or as the token's user, is reopened:
-		// the call site was listed again, say after a revert was undone.
-		thread("T_note_app", "note-app", true, false),
-		resolvedBy(thread("T_note_token", "note-token", true, false), "bot"),
 		thread("T_moved", "moved", false, true),
 		thread("T_gone", "gone", false, false),
 		thread("T_capped", "capped", false, false),
@@ -92,9 +82,6 @@ func TestPostAnnotations(t *testing.T) {
 	res, err := g.PostAnnotations(context.Background(), []comment.Annotation{
 		{Key: "keep", Path: "main.tf", Line: 1},
 		{Key: "back", Path: "main.tf", Line: 2},
-		{Key: "note", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 4},
-		{Key: "note-app", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 5},
-		{Key: "note-token", Kind: comment.AnnotationLLMCallSite, Path: "app.py", Line: 6},
 		{Key: "moved", Path: "main.tf", Line: 3, PolicyType: "FinOps", PolicyName: "P"},
 		{Key: "new", Path: "dir/a.tf", Line: 7, PolicyType: "Tagging", PolicyName: "Team tag", Blocking: true},
 		{Key: "bad", Path: "main.tf", Line: 99},
@@ -106,7 +93,7 @@ func TestPostAnnotations(t *testing.T) {
 	if res.Posted != 2 || res.Resolved != 1 || res.Rejected != 1 {
 		t.Errorf("result = %+v", res)
 	}
-	want := map[string]string{"T_back": "unresolve", "T_note_app": "unresolve", "T_note_token": "unresolve", "T_moved": "resolve", "T_gone": "resolve"}
+	want := map[string]string{"T_back": "unresolve", "T_moved": "resolve", "T_gone": "resolve"}
 	if len(mutations) != len(want) {
 		t.Errorf("mutations = %v, want %v", mutations, want)
 	}

@@ -66,9 +66,7 @@ type VCS interface {
 
 	// PostAnnotations pins each annotation to its line in the PR diff. Every
 	// annotation must point at a line in the diff. failingKeys holds the key
-	// of every failure still present, posted or not, as PlaceAnnotations
-	// returns them: earlier threads whose key is in neither are marked fixed.
-	// A resolved thread is reopened if Annotation.Reopens, or if
-	// PostAnnotations resolved it.
+	// of every failure still present, posted or not: earlier threads whose key
+	// is in neither are marked fixed, and the rest are left as they are.
 	PostAnnotations(ctx context.Context, annotations []comment.Annotation, failingKeys []string) (AnnotationResult, error)
 }

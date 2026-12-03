@@ -26,12 +26,7 @@ type AnnotationResult struct {
 	SkipReason string
 }
 
-const (
-	annotationKeyTag  = "key"
-	annotationKindTag = "kind"
-
-	llmCallSiteKind = "llm-call-site"
-)
+const annotationKeyTag = "key"
 
 // annotationTag is kept apart from the comment tag, so finding the main
 // comment never matches an annotation.
@@ -45,41 +40,10 @@ func AddAnnotationTag(body, tag, key string) string {
 	return fmt.Sprintf("%s\n%s", markdownTag(fmt.Sprintf("%s, %s=%s", annotationTag(tag), annotationKeyTag, key)), body)
 }
 
-// AnnotationThreadBody returns the annotation's markdown under the tag that
-// identifies its thread. An LLM call site's tag also says what it is, so a
-// provider can tell its thread apart once the call site is gone.
-func AnnotationThreadBody(a comment.Annotation, tag string) string {
-	if a.Kind != comment.AnnotationLLMCallSite {
-		return AddAnnotationTag(a.Markdown(), tag, a.Key)
-	}
-	parts := fmt.Sprintf("%s, %s=%s, %s=%s", annotationTag(tag), annotationKeyTag, a.Key, annotationKindTag, llmCallSiteKind)
-	return fmt.Sprintf("%s\n%s", markdownTag(parts), a.Markdown())
-}
-
 // ExtractAnnotationKey returns the key of an annotation thread posted with the
 // given tag. The tag must be the body's first line, where AddAnnotationTag
 // puts it, so a quote of it elsewhere does not count.
 func ExtractAnnotationKey(body, tag string) (string, bool) {
-	content, ok := annotationTagContent(body, tag)
-	if !ok {
-		return "", false
-	}
-	return lookupTag(content, annotationKeyTag)
-}
-
-// ExtractAnnotationKind returns the kind of annotation a thread posted with
-// AnnotationThreadBody is for.
-func ExtractAnnotationKind(body, tag string) comment.AnnotationKind {
-	content, _ := annotationTagContent(body, tag)
-	if kind, _ := lookupTag(content, annotationKindTag); kind == llmCallSiteKind {
-		return comment.AnnotationLLMCallSite
-	}
-	return comment.AnnotationPolicyFailure
-}
-
-// annotationTagContent returns what's inside the annotation tag on the body's
-// first line.
-func annotationTagContent(body, tag string) (string, bool) {
 	first, _, _ := strings.Cut(body, "\n")
 	match := annotationTagLinePattern.FindStringSubmatch(strings.TrimSpace(first))
 	if len(match) < 2 {
@@ -88,7 +52,7 @@ func annotationTagContent(body, tag string) (string, bool) {
 	if _, ok := lookupTag(match[1], annotationTag(tag)); !ok {
 		return "", false
 	}
-	return match[1], true
+	return lookupTag(match[1], annotationKeyTag)
 }
 
 // annotationTagLinePattern matches a line that is only a markdown tag.

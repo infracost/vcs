@@ -2,10 +2,7 @@ package vcs
 
 import (
 	"errors"
-	"strings"
 	"testing"
-
-	"github.com/infracost/vcs/pkg/vcs/comment"
 )
 
 func TestAnnotationTag(t *testing.T) {
@@ -28,33 +25,6 @@ func TestAnnotationTag(t *testing.T) {
 	}
 	if _, ok := ExtractAnnotationKey("> "+body, "infracost-comment"); ok {
 		t.Error("matched a quoted tag")
-	}
-}
-
-func TestAnnotationThreadBody(t *testing.T) {
-	const tag = "infracost-comment"
-	site := comment.Annotation{Key: "abc123", Kind: comment.AnnotationLLMCallSite, Lines: []string{"Call site"}}
-	body := AnnotationThreadBody(site, tag)
-	if key, ok := ExtractAnnotationKey(body, tag); !ok || key != "abc123" {
-		t.Errorf("ExtractAnnotationKey() = %q, %v", key, ok)
-	}
-	if kind := ExtractAnnotationKind(body, tag); kind != comment.AnnotationLLMCallSite {
-		t.Errorf("ExtractAnnotationKind() = %v", kind)
-	}
-	if !strings.HasSuffix(body, site.Markdown()) {
-		t.Errorf("body = %q", body)
-	}
-
-	policy := comment.Annotation{Key: "def456", PolicyName: "P"}
-	if got, want := AnnotationThreadBody(policy, tag), AddAnnotationTag(policy.Markdown(), tag, "def456"); got != want {
-		t.Errorf("policy body = %q, want %q", got, want)
-	}
-	if kind := ExtractAnnotationKind(AnnotationThreadBody(policy, tag), tag); kind != comment.AnnotationPolicyFailure {
-		t.Errorf("policy kind = %v", kind)
-	}
-	// Only our tag on the first line counts.
-	if kind := ExtractAnnotationKind("quoting the bot:\n"+body, tag); kind != comment.AnnotationPolicyFailure {
-		t.Errorf("quoted kind = %v", kind)
 	}
 }
 
