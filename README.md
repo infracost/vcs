@@ -85,7 +85,7 @@ data := comment.Data{
 | `PreviousGuardrailResults` | `[]*event.GuardrailResult` | Guardrail results from the previous run. |
 | `LLMCallSites` | `[]LLMCallSite` | LLM call sites in the compared projects on head: each project's name with go-proto's `code.CallSite`, from `tree.CallSitesFromProto`. The comment lists the ones the PR adds or changes. |
 | `PreviousLLMCallSites` | `[]LLMCallSite` | LLM call sites in the same projects on the base branch. |
-| `ChangedLine` | `func(path string, line int) bool` | Optional. Whether the PR diff adds or changes a line on head. Helps tell an inserted LLM call from one whose index shifted, and places `LLMCallSiteNotices`. |
+| `ChangedLine` | `func(path string, line int) bool` | Optional. Whether the PR diff adds or changes a line on head. Helps tell an inserted or removed LLM call from one whose index shifted, and places `LLMCallSiteNotices`. |
 
 #### `comment.ProjectResult` fields
 

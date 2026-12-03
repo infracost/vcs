@@ -150,15 +150,15 @@ type Data struct {
 	PreviousLLMCallSites []LLMCallSite
 
 	// ChangedLine optionally reports whether the PR diff adds or changes a
-	// line on head. With it, inserting an LLM call above another of the same
-	// operation in a scope lists the new call, not the one whose index
-	// shifted, and LLMCallSiteNotices uses it to place each note. Without it,
-	// call sites are matched by address alone, and each note goes on its
-	// call's line. It should cover the files the call sites' models are set
-	// in, as well as the calls'.
+	// line on head. With it, inserting or removing an LLM call above another
+	// of the same operation in a scope lists only the call the PR adds, not
+	// the one whose index shifted, and LLMCallSiteNotices uses it to place
+	// each note. Without it, call sites are matched by address alone, and
+	// each note goes on its call's line. It should cover the files the call
+	// sites' models are set in, as well as the calls'.
 	//
-	// It can still list the wrong call when a PR inserts a call above another
-	// and edits that one too, or removes a call above another.
+	// The comment can still list the wrong call when a PR inserts or removes
+	// a call above another and edits that one too.
 	ChangedLine func(path string, line int) bool
 }
 

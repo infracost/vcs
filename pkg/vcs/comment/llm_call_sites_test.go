@@ -212,14 +212,19 @@ func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
 			return false
 		}
 	}
+	// Was is the base model a changed row shows.
 	type row struct {
-		Line  int64
-		Added bool
+		Line int64
+		Was  string
 	}
 	rows := func(changes []llmCallSiteChange) []row {
 		out := make([]row, 0, len(changes))
 		for _, c := range changes {
-			out = append(out, row{c.Site.StartLine, c.added()})
+			r := row{Line: c.Site.StartLine}
+			if c.Past != nil {
+				r.Was = c.Past.Model
+			}
+			out = append(out, r)
 		}
 		return out
 	}
@@ -238,21 +243,21 @@ func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
 			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
 			changed: onLines(20, 21, 22, 23, 24),
-			want:    []row{{20, true}},
+			want:    []row{{20, ""}},
 		},
 		{
 			name:    "other model above",
 			head:    []LLMCallSite{at(0, 20, "gpt-4.1"), at(1, 25, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
 			changed: onLines(20, 21, 22, 23, 24),
-			want:    []row{{20, true}},
+			want:    []row{{20, ""}},
 		},
 		{
 			name:    "below, as before",
 			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4.1")},
 			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
 			changed: onLines(25),
-			want:    []row{{25, true}},
+			want:    []row{{25, ""}},
 		},
 		{
 			// A call inserted at the top, and the next one's arguments edited
@@ -262,7 +267,7 @@ func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
 			head:    []LLMCallSite{at(0, 10, "claude-sonnet-4"), at(1, 15, "gpt-4o"), at(2, 20, "claude-sonnet-4")},
 			base:    []LLMCallSite{at(0, 15, "gpt-4o"), at(1, 20, "claude-sonnet-4")},
 			changed: onLines(10, 15),
-			want:    []row{{10, true}},
+			want:    []row{{10, ""}},
 		},
 		{
 			// A call appended below, and the existing one's model changed.
@@ -271,21 +276,21 @@ func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
 			head:    []LLMCallSite{at(0, 10, "gpt-4.1"), at(1, 20, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 10, "gpt-4o")},
 			changed: onLines(10, 20),
-			want:    []row{{10, false}, {20, true}},
+			want:    []row{{10, "gpt-4o"}, {20, ""}},
 		},
 		{
 			name:    "append below and edit, without the diff",
 			head:    []LLMCallSite{at(0, 10, "gpt-4.1"), at(1, 20, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 10, "gpt-4o")},
 			changed: nil,
-			want:    []row{{10, false}, {20, true}},
+			want:    []row{{10, "gpt-4o"}, {20, ""}},
 		},
 		{
 			name:    "without the diff, by address",
 			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
 			changed: nil,
-			want:    []row{{25, true}},
+			want:    []row{{25, ""}},
 		},
 		{
 			// Too few calls on changed lines for the extra one: by address.
@@ -293,7 +298,59 @@ func TestChangedLLMCallSitesInsertedAbove(t *testing.T) {
 			head:    []LLMCallSite{at(0, 20, "gpt-4o"), at(1, 25, "gpt-4o")},
 			base:    []LLMCallSite{at(0, 20, "gpt-4o")},
 			changed: onLines(),
-			want:    []row{{25, true}},
+			want:    []row{{25, ""}},
+		},
+		{
+			// The first call is deleted, and the second takes its index. A
+			// deletion adds no lines, so nothing on head changed.
+			name:    "removed above",
+			head:    []LLMCallSite{at(0, 10, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o-mini"), at(1, 15, "gpt-4o")},
+			changed: onLines(),
+			want:    []row{},
+		},
+		{
+			// Without the diff, this can't be told from the next case, so
+			// it's matched by address.
+			name:    "removed above, without the diff",
+			head:    []LLMCallSite{at(0, 10, "gpt-4o")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o-mini"), at(1, 15, "gpt-4o")},
+			changed: nil,
+			want:    []row{{10, "gpt-4o-mini"}},
+		},
+		{
+			// The second call is deleted and the first switched to its
+			// model. The first call's line changed, so it is the same call:
+			// matched by address, and listed.
+			name:    "removed below and switched to its model",
+			head:    []LLMCallSite{at(0, 10, "gpt-4.1")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o"), at(1, 15, "gpt-4.1")},
+			changed: onLines(10),
+			want:    []row{{10, "gpt-4o"}},
+		},
+		{
+			name:    "removed below and switched to its model, without the diff",
+			head:    []LLMCallSite{at(0, 10, "gpt-4.1")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o"), at(1, 15, "gpt-4.1")},
+			changed: nil,
+			want:    []row{{10, "gpt-4o"}},
+		},
+		{
+			name:    "removed in the middle",
+			head:    []LLMCallSite{at(0, 10, "gpt-4o"), at(1, 15, "claude-sonnet-4")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o"), at(1, 15, "gpt-4o-mini"), at(2, 20, "claude-sonnet-4")},
+			changed: onLines(),
+			want:    []row{},
+		},
+		{
+			// The last call is deleted and the first one's model changed.
+			// Removing either leaves one difference, so address matching is
+			// kept.
+			name:    "removed below and edit",
+			head:    []LLMCallSite{at(0, 10, "gpt-4.1")},
+			base:    []LLMCallSite{at(0, 10, "gpt-4o"), at(1, 15, "gpt-4o-mini")},
+			changed: onLines(10),
+			want:    []row{{10, "gpt-4o"}},
 		},
 	}
 	for _, tt := range tests {

@@ -90,9 +90,14 @@ func uniqueLLMCallSites(sites []LLMCallSite) []LLMCallSite {
 // matchLLMCallSites returns, for each head call site, the base call site it
 // is, or nil when the PR adds it. Call sites are matched by address.
 //
-// Inserting a call above another of the same operation shifts the other's
-// index. So when changed is set and a call that would be added by address is
-// on an unchanged line, the group is re-paired with insertedLLMCallSites.
+// Adding or removing a call above another of the same operation in a scope
+// shifts the other's index. So when changed is set, a group that grows or
+// shrinks is re-paired if a call on an unchanged line looks added or changed
+// by address, since it was already there:
+//   - When it grows, insertedLLMCallSites picks the new calls from those on
+//     changed lines.
+//   - When it shrinks, removedLLMCallSites picks the removed calls. Address
+//     matching is kept unless another pick leaves fewer differences.
 func matchLLMCallSites(head, base []LLMCallSite, changed func(path string, line int) bool) []*LLMCallSite {
 	byKey := make(map[string]*LLMCallSite, len(base))
 	for i := range base {
@@ -109,19 +114,32 @@ func matchLLMCallSites(head, base []LLMCallSite, changed func(path string, line 
 	headGroups, baseGroups := llmCallSiteGroups(head), llmCallSiteGroups(base)
 	for group, h := range headGroups {
 		b := baseGroups[group]
-		if len(b) == 0 || len(h) <= len(b) {
+		if len(b) == 0 || len(h) == len(b) {
 			continue
 		}
-		headSites := make([]LLMCallSite, len(h))
-		for k, i := range h {
-			headSites[k] = head[i]
+		headSites, baseSites := pick(head, h), pick(base, b)
+
+		if len(h) < len(b) {
+			if !anyShifted(h, head, past, changed) {
+				continue
+			}
+			removed, ok := removedLLMCallSites(headSites, baseSites)
+			if !ok {
+				continue
+			}
+			next := 0
+			for k, i := range b {
+				if removed[k] {
+					continue
+				}
+				past[h[next]] = &base[i]
+				next++
+			}
+			continue
 		}
+
 		if !anyUnchanged(headSites[len(b):], changed) {
 			continue
-		}
-		baseSites := make([]LLMCallSite, len(b))
-		for k, i := range b {
-			baseSites[k] = base[i]
 		}
 		added, ok := insertedLLMCallSites(headSites, baseSites, changed)
 		if !ok {
@@ -140,6 +158,15 @@ func matchLLMCallSites(head, base []LLMCallSite, changed func(path string, line 
 	return past
 }
 
+// pick returns sites at positions.
+func pick(sites []LLMCallSite, positions []int) []LLMCallSite {
+	out := make([]LLMCallSite, len(positions))
+	for k, i := range positions {
+		out[k] = sites[i]
+	}
+	return out
+}
+
 // anyUnchanged reports whether any of sites is on an unchanged line.
 func anyUnchanged(sites []LLMCallSite, changed func(path string, line int) bool) bool {
 	for _, site := range sites {
@@ -150,13 +177,24 @@ func anyUnchanged(sites []LLMCallSite, changed func(path string, line int) bool)
 	return false
 }
 
-// maxLLMCallSiteChoices caps the picks insertedLLMCallSites tries.
+// anyShifted reports whether any of head's calls at positions is on an
+// unchanged line but differs from its match by address.
+func anyShifted(positions []int, head []LLMCallSite, past []*LLMCallSite, changed func(path string, line int) bool) bool {
+	for _, i := range positions {
+		site := head[i]
+		if past[i] != nil && llmCallSiteDiffers(*past[i], site) && !changed(site.Filename, int(site.StartLine)) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxLLMCallSiteChoices caps the picks fewestDifferences tries.
 const maxLLMCallSiteChoices = 1000
 
 // insertedLLMCallSites picks which of a group's head calls the PR adds, from
-// those on changed lines. It takes the pick that leaves the fewest differences
-// when the rest are matched to base in order, earliest first on a tie. ok is
-// false when there are too few candidates or too many picks.
+// those on changed lines, with fewestDifferences. ok is false when there are
+// too few candidates or too many picks.
 func insertedLLMCallSites(head, base []LLMCallSite, changed func(path string, line int) bool) (added []bool, ok bool) {
 	var candidates []int
 	for k, site := range head {
@@ -164,39 +202,78 @@ func insertedLLMCallSites(head, base []LLMCallSite, changed func(path string, li
 			candidates = append(candidates, k)
 		}
 	}
-	extra := len(head) - len(base)
-	if len(candidates) < extra || choices(len(candidates), extra) > maxLLMCallSiteChoices {
+	added, _, ok = fewestDifferences(head, base, candidates)
+	return added, ok
+}
+
+// removedLLMCallSites picks which of a group's base calls the PR removes, with
+// fewestDifferences. Any of them can be. ok is false when there are too many
+// picks, or when no pick leaves fewer differences than matching by address,
+// which removes the last ones.
+func removedLLMCallSites(head, base []LLMCallSite) (removed []bool, ok bool) {
+	candidates := make([]int, len(base))
+	for k := range base {
+		candidates[k] = k
+	}
+	removed, cost, ok := fewestDifferences(base, head, candidates)
+	if !ok {
 		return nil, false
+	}
+	byAddress := make([]bool, len(base))
+	for k := len(head); k < len(base); k++ {
+		byAddress[k] = true
+	}
+	if cost >= differences(base, head, byAddress) {
+		return nil, false
+	}
+	return removed, true
+}
+
+// fewestDifferences picks len(long)-len(short) of long's candidates to leave
+// out, so that the rest, matched to short in order, have the fewest
+// differences, earliest first on a tie, and returns how many differ. ok is
+// false when there are too few candidates or too many picks.
+func fewestDifferences(long, short []LLMCallSite, candidates []int) (left []bool, cost int, ok bool) {
+	extra := len(long) - len(short)
+	if len(candidates) < extra || choices(len(candidates), extra) > maxLLMCallSiteChoices {
+		return nil, 0, false
 	}
 
 	best, bestCost := []bool(nil), -1
-	pick := make([]bool, len(head))
-	var try func(from, left int)
-	try = func(from, left int) {
-		if left == 0 {
-			cost, next := 0, 0
-			for k, site := range head {
-				if pick[k] {
-					continue
-				}
-				if llmCallSiteDiffers(base[next], site) {
-					cost++
-				}
-				next++
-			}
-			if bestCost < 0 || cost < bestCost {
-				best, bestCost = append([]bool(nil), pick...), cost
+	leave := make([]bool, len(long))
+	var try func(from, n int)
+	try = func(from, n int) {
+		if n == 0 {
+			if cost := differences(long, short, leave); bestCost < 0 || cost < bestCost {
+				best, bestCost = append([]bool(nil), leave...), cost
 			}
 			return
 		}
-		for c := from; c <= len(candidates)-left; c++ {
-			pick[candidates[c]] = true
-			try(c+1, left-1)
-			pick[candidates[c]] = false
+		for c := from; c <= len(candidates)-n; c++ {
+			leave[candidates[c]] = true
+			try(c+1, n-1)
+			leave[candidates[c]] = false
 		}
 	}
 	try(0, extra)
-	return best, true
+	return best, bestCost, true
+}
+
+// differences counts the calls in long, less those left out, that differ from
+// short's, matched in order. llmCallSiteDiffers is symmetric, so which side is
+// head doesn't matter.
+func differences(long, short []LLMCallSite, leave []bool) int {
+	cost, next := 0, 0
+	for k, site := range long {
+		if leave[k] {
+			continue
+		}
+		if llmCallSiteDiffers(short[next], site) {
+			cost++
+		}
+		next++
+	}
+	return cost
 }
 
 // choices is n choose k, stopping once it passes maxLLMCallSiteChoices.
