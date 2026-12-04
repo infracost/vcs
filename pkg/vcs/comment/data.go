@@ -6,6 +6,7 @@ import (
 	"github.com/infracost/go-proto/pkg/diagnostic"
 	"github.com/infracost/go-proto/pkg/event"
 	"github.com/infracost/go-proto/pkg/rat"
+	"github.com/infracost/go-proto/pkg/tree/ai/code"
 	"github.com/infracost/proto/gen/go/infracost/provider"
 )
 
@@ -144,6 +145,37 @@ type Data struct {
 	// Each entry represents a budget with its current cost derived from scan resources.
 	// Produced by go-proto's Budgets.Evaluate.
 	BudgetResults []BudgetResult
+
+	// LLMCallSites and PreviousLLMCallSites are the LLM call sites in the
+	// projects this run compares, on head and on the base branch. The comment
+	// lists the ones the PR adds or changes, and LLMCallSiteNotices pins them
+	// to their lines. Pass both sides for the same projects: a project left out
+	// of PreviousLLMCallSites makes every call site in it look added.
+	LLMCallSites         []LLMCallSite
+	PreviousLLMCallSites []LLMCallSite
+
+	// ChangedLine optionally reports whether the PR diff adds or changes a
+	// line on head. With it, inserting or removing an LLM call above another
+	// of the same operation in a scope lists only the call the PR adds, not
+	// the one whose index shifted, and LLMCallSiteNotices uses it to place
+	// each note. Without it, call sites are matched by address alone, and
+	// each note goes on its call's line. It should cover the files the call
+	// sites' models are set in, as well as the calls'.
+	//
+	// The comment can still list the wrong call when a PR inserts or removes
+	// a call above another and edits that one too.
+	ChangedLine func(path string, line int) bool
+}
+
+// LLMCallSite is one place in application code that calls an LLM, in a
+// project. go-proto's code.CallSite carries everything about the call, from
+// tree.CallSitesFromProto; ProjectName says which project it is in.
+type LLMCallSite struct {
+	// ProjectName and the call site's Address identify it across commits. The
+	// address leaves out the line but includes the call's index among
+	// same-operation calls in its scope; see Data.ChangedLine.
+	ProjectName string
+	code.CallSite
 }
 
 // ResourceSummary contains aggregated resource counts across all projects.

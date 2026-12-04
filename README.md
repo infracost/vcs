@@ -83,6 +83,9 @@ data := comment.Data{
 | `PreviousTaggingPolicyResults` | `[]*event.TaggingPolicyResult` | Tagging policy results from the previous run. |
 | `GuardrailResults` | `[]*event.GuardrailResult` | Guardrail results for the current run. |
 | `PreviousGuardrailResults` | `[]*event.GuardrailResult` | Guardrail results from the previous run. |
+| `LLMCallSites` | `[]LLMCallSite` | LLM call sites in the compared projects on head: each project's name with go-proto's `code.CallSite`, from `tree.CallSitesFromProto`. The comment lists the ones the PR adds or changes. |
+| `PreviousLLMCallSites` | `[]LLMCallSite` | LLM call sites in the same projects on the base branch. |
+| `ChangedLine` | `func(path string, line int) bool` | Optional. Whether the PR diff adds or changes a line on head. Helps tell an inserted or removed LLM call from one whose index shifted, and places `LLMCallSiteNotices`. |
 
 #### `comment.ProjectResult` fields
 
@@ -125,6 +128,14 @@ result, err := gh.PostAnnotations(ctx, annotations)
 - Bitbucket: not supported; returns a `SkipReason`.
 
 Pass an empty list to resolve all earlier annotations.
+
+### 5. LLM call-site notices (optional)
+
+```go
+notices := comment.LLMCallSiteNotices(data)
+```
+
+One plain-text note per LLM call site the comment lists, placed with `Data.ChangedLine`: on the call's line if the PR diff changes it, else on the line where its model is set if that changed (such as a `.env` line), else left out. Without `ChangedLine`, each goes on its call's line. They report nothing to fix, so they aren't posted as review threads: they suit GitHub check run annotations at the `notice` level, which GitHub shows on the diff with nothing to resolve. vcs doesn't post them.
 
 ## Comment behaviors
 

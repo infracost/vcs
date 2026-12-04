@@ -135,6 +135,7 @@ func RenderWith(tmpl *template.Template, maxCommentSize int, unit SizeUnit, srcL
 	taggingIndex := buildTaggingFailureIndex(data.TaggingPolicyResults, data.PreviousTaggingPolicyResults)
 
 	hasGuardrail := data.processGovernance(inputs, srcLink, finopsIndex, securityIndex, aiIndex, taggingIndex)
+	data.processLLMCallSites(inputs, srcLink)
 	data.processFixedIssues(inputs, finopsIndex, securityIndex, aiIndex, taggingIndex)
 	data.processCostChangesAndBudgets(inputs)
 	data.processDisplayCosts(inputs, hasGuardrail)
@@ -577,6 +578,24 @@ type Inputs struct {
 	// GovernanceTables contains the governance policy tables to render,
 	// in order: FinOps, Cloud security, AI, Tagging, Guardrails.
 	GovernanceTables []GovernanceTable
+
+	// LLMCallSitesSentence is a summary like "🤖 This pull request adds or
+	// changes 2 LLM call sites". Empty when the PR adds or changes none whose
+	// model was resolved.
+	LLMCallSitesSentence string
+
+	// LLMCallSiteRows lists those call sites, capped at LLMCallSiteLimit, and
+	// LLMCallSitesTruncated is how many were left out.
+	LLMCallSiteRows       []LLMCallSiteRow
+	LLMCallSitesTruncated int
+
+	// UnresolvedLLMCallSitesSentence, UnresolvedLLMCallSiteRows and
+	// UnresolvedLLMCallSitesTruncated are the same for the call sites the PR
+	// adds or changes whose model couldn't be resolved, and so weren't
+	// checked against AI policies.
+	UnresolvedLLMCallSitesSentence  string
+	UnresolvedLLMCallSiteRows       []LLMCallSiteRow
+	UnresolvedLLMCallSitesTruncated int
 
 	// FixedIssuesSentence is a summary like "This pull request fixes 3
 	// pre-existing issues in the default branch". Empty when there are
