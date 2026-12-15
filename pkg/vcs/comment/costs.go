@@ -134,7 +134,7 @@ func (data *Data) usageCostsMessage() string {
 
 	cloudSettingsStr := "Infracost Cloud settings"
 	if data.CloudEnabled && data.OrgSlug != "" {
-		cloudSettingsStr = fmt.Sprintf("[Infracost Cloud settings](https://dashboard.infracost.io/org/%s/settings/usage-cost-defaults)", data.OrgSlug)
+		cloudSettingsStr = fmt.Sprintf("[Infracost Cloud settings](%s/org/%s/settings/usage-cost-defaults)", data.dashboardBaseURL(), data.OrgSlug)
 	}
 	usageDocsStr := "[docs](https://www.infracost.io/docs/features/usage_based_resources/#infracost-usageyml)"
 

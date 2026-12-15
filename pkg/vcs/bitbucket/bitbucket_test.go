@@ -29,6 +29,44 @@ func TestNewRejectsMalformedRepo(t *testing.T) {
 	}
 }
 
+func TestCloudAPIBaseURL(t *testing.T) {
+	base := "https://api.atlassian.com/ex/bitbucket/test/2.0"
+	b, err := New(context.Background(), "org/repo", "token", 1, Options{CloudAPIBaseURL: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.api.(*cloudAPI).baseURL; got != base+"/repositories/org/repo" {
+		t.Errorf("unexpected repository URL: %s", got)
+	}
+	for _, invalid := range []string{
+		"https://example.com", "http://api.atlassian.com", "https://user@api.bitbucket.org",
+		"https://api.bitbucket.org/2.0?", "https://api.atlassian.com/2.0?key=value", "https://api.bitbucket.org/2.0#fragment",
+	} {
+		if _, err := New(context.Background(), "org/repo", "token", 1, Options{CloudAPIBaseURL: invalid}); err == nil {
+			t.Errorf("accepted invalid API root %q", invalid)
+		}
+	}
+}
+
+func TestCostEstimateOnlyComment(t *testing.T) {
+	b, err := New(context.Background(), "studio/infra", "unused", 7, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := b.GenerateComment(comment.Data{
+		CostEstimateOnly: true, Currency: "USD",
+		TotalMonthlyCost: rat.New(20), PastTotalMonthlyCost: rat.New(10),
+		ExternalPreExistingCount:   9,
+		EnableEnvironmentalMetrics: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "Monthly estimate increased by $10") || strings.Contains(raw, "issues") || strings.Contains(raw, "aligned with") || strings.Contains(raw, "CO₂") {
+		t.Fatalf("expected a costs-only Bitbucket report, got %s", raw)
+	}
+}
+
 func TestSourceLink(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -848,5 +886,99 @@ func TestDeleteAndNewFailsOnRealDeleteError(t *testing.T) {
 	}
 	if res.Posted {
 		t.Error("PostComment() reported Posted with the old comment still up")
+	}
+}
+
+func TestForgeCommentPageUsesOriginalCollection(t *testing.T) {
+	const next = "https://api.bitbucket.org/2.0/repositories/my-org/repo/pullrequests/42/comments?page=2"
+	for _, root := range []string{"https://api.atlassian.com/ex/bitbucket/example/2.0", cloudAPIURL} {
+		b, err := New(t.Context(), "{workspace}/{repo}", "unused", 42, Options{CloudAPIBaseURL: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := b.api.(*cloudAPI)
+		collection := root + "/repositories/%7Bworkspace%7D/%7Brepo%7D/pullrequests/42/comments"
+		for _, link := range []string{next, collection + "?page=2"} {
+			got, err := c.nextPageURL(collection, link)
+			if err != nil || got != collection+"?page=2" {
+				t.Errorf("root %s, link %s: got %q, %v", root, link, got, err)
+			}
+		}
+		for _, link := range []string{
+			"https://api.bitbucket.org/2.0/repositories/my-org/repo/pullrequests/43/comments?page=2",
+			"https://api.atlassian.com/ex/bitbucket/other/resource?page=2",
+			"https://api.bitbucket.org/2.0/user?page=2",
+			"https://other.example/2.0/repositories/my-org/repo/pullrequests/42/comments?page=2",
+			strings.Replace(next, "https://", "http://", 1),
+			collection,
+		} {
+			if _, err := c.nextPageURL(collection, link); err == nil {
+				t.Errorf("root %s unexpectedly accepted %q", root, link)
+			}
+		}
+	}
+}
+
+func TestCloudPullRequestRevision(t *testing.T) {
+	head, dest, base := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name, state, head, branch, destination, ancestor string
+		post                                             bool
+	}{
+		{"current", "OPEN", head[:12], "main", dest[:12], "", true},
+		{"new head", "OPEN", strings.Repeat("d", 12), "main", dest[:12], "", false},
+		{"retargeted", "OPEN", head, "release", dest, "", false},
+		{"declined", "DECLINED", head, "main", dest, "", false},
+		{"unrelated target update", "OPEN", head, "main", strings.Repeat("e", 12), base, true},
+		{"changed comparison", "OPEN", head, "main", strings.Repeat("e", 12), strings.Repeat("f", 40), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			posted := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/pullrequests/1":
+					ref := func(name, hash string) any {
+						return map[string]any{"branch": map[string]string{"name": name}, "commit": map[string]string{"hash": hash}}
+					}
+					writeJSON(t, w, 200, map[string]any{"state": tc.state, "source": ref("feature", tc.head), "destination": ref(tc.branch, tc.destination)})
+				case tc.ancestor != "" && r.URL.Path == "/merge-base/"+tc.destination+".."+head:
+					writeJSON(t, w, 200, map[string]string{"hash": tc.ancestor})
+				case r.Method == http.MethodPost && r.URL.Path == "/pullrequests/1/comments":
+					posted = true
+					writeJSON(t, w, 201, map[string]int{"id": 1})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			b := cloudAt(t, srv.URL)
+			b.api.(*cloudAPI).revision = &CloudPullRequestRevision{HeadSHA: head, SourceBranch: "feature", DestinationBranch: "main", DestinationSHA: dest, MergeBaseSHA: base}
+			result, err := b.PostComment(t.Context(), "cost estimate", vcs.BehaviorNew)
+			if err != nil || posted != tc.post || result.Posted != tc.post {
+				t.Fatalf("posted=%v, result=%+v, err=%v", posted, result, err)
+			}
+		})
+	}
+}
+
+func TestCloudVerifiesCommentAuthor(t *testing.T) {
+	tagged := vcs.AddFooterTags("report", "infracost-comment", nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			writeJSON(t, w, 200, map[string]string{"uuid": "{app}"})
+			return
+		}
+		app, human := cloudComment{ID: 1}, cloudComment{ID: 2}
+		app.Content.Raw, human.Content.Raw = tagged, tagged
+		app.User.UUID, human.User.UUID = "{app}", "{human}"
+		writeJSON(t, w, 200, map[string]any{"values": []cloudComment{app, human}})
+	}))
+	defer srv.Close()
+	c := cloudAt(t, srv.URL).api.(*cloudAPI)
+	c.verifyAuthor, c.identityURL = true, srv.URL+"/user"
+	matches, err := c.findMatchingComments(t.Context())
+	if err != nil || len(matches) != 1 || matches[0].id != 1 {
+		t.Fatalf("matches=%v, err=%v", matches, err)
 	}
 }

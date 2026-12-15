@@ -13,6 +13,13 @@ import (
 // Data contains all the data needed to render a PR comment.
 // Callers construct this directly by mapping from their own types.
 type Data struct {
+	// DashboardURL is the browser-facing Infracost Dashboard base URL. Empty uses the hosted Dashboard.
+	DashboardURL string
+
+	// CostEstimateOnly suppresses governance and environmental sections when a
+	// customer is entitled only to the cost estimate.
+	CostEstimateOnly bool
+
 	EnableEnvironmentalMetrics bool
 
 	// RunQuotaMessage is the pricing API's run-limit message. When set it

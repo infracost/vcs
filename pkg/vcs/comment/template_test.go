@@ -1666,10 +1666,20 @@ func TestRunURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.data.runURL(); got != tt.want {
+			if got := tt.data.RunURL(); got != tt.want {
 				t.Errorf("runURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDashboardURLOverride(t *testing.T) {
+	data := Data{DashboardURL: "http://localhost:3000/", CloudEnabled: true, OrgSlug: "org", RepoID: "repo", RunID: "run", PullRequestID: "pr"}
+	if got, want := data.RunURL(), "http://localhost:3000/org/org/repos/repo/runs/run"; got != want {
+		t.Errorf("RunURL() = %q, want %q", got, want)
+	}
+	if got, want := data.pullRequestURL("unblock_guardrail"), "http://localhost:3000/org/org/pulls/pr?utm_source=pr_comment&utm_content=unblock_guardrail"; got != want {
+		t.Errorf("pullRequestURL() = %q, want %q", got, want)
 	}
 }
 
@@ -1963,7 +1973,7 @@ func TestKeepGuardrailLink_OtherLinksStayHidden(t *testing.T) {
 	d.PreviousFinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("finops", "x", "y")}
 	d.FinOpsPolicyResults = []*provider.FinopsPolicyResult{finopsResult("finops", "x", "y")}
 
-	if got := d.runURL(); got != "" {
+	if got := d.RunURL(); got != "" {
 		t.Errorf("runURL() = %q, want empty", got)
 	}
 	if got := d.usageCostsMessage(); got != "" {
