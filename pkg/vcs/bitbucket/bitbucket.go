@@ -49,8 +49,20 @@ const validAtSkew = 5 * time.Minute
 // footerTagContentPattern delimits on "*(...)*" and splits the content on ",".
 var invalidTagChars = regexp.MustCompile(`[,()*\r\n]`)
 
+// CloudPullRequestRevision pins a comment to its analyzed pull request.
+type CloudPullRequestRevision struct {
+	HeadSHA, SourceBranch, DestinationBranch, DestinationSHA, MergeBaseSHA string
+}
+
 // Options configures a Bitbucket VCS provider.
 type Options struct {
+	// CloudAPIBaseURL is the versioned Bitbucket REST API root. Forge Remote
+	// callers use the API base from their verified invocation token.
+	CloudAPIBaseURL string
+	CloudRevision   *CloudPullRequestRevision
+	// VerifyCloudAuthor checks the current app identity before matching a published footer.
+	VerifyCloudAuthor bool
+
 	// ServerURL is the base Bitbucket URL. Leave empty for Bitbucket Cloud;
 	// set it for Bitbucket Server / Data Center.
 	ServerURL string
@@ -114,11 +126,24 @@ func New(ctx context.Context, repo, token string, prNumber int, opts Options) (*
 		return b, nil
 	}
 
+	apiURL := cloudAPIURL
+	if opts.CloudAPIBaseURL != "" {
+		u, err := url.Parse(opts.CloudAPIBaseURL)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			(u.Host != "api.bitbucket.org" && u.Host != "api.atlassian.com") {
+			return nil, fmt.Errorf("invalid Bitbucket Cloud API root")
+		}
+		apiURL = strings.TrimRight(u.String(), "/")
+	}
 	b.api = &cloudAPI{
-		httpClient: httpClient,
-		baseURL:    fmt.Sprintf("%s/repositories/%s/%s", cloudAPIURL, owner, name),
-		prNumber:   prNumber,
-		tag:        tag,
+		httpClient:    httpClient,
+		baseURL:       fmt.Sprintf("%s/repositories/%s/%s", apiURL, owner, name),
+		pinCollection: opts.CloudAPIBaseURL != "",
+		revision:      opts.CloudRevision,
+		identityURL:   apiURL + "/user",
+		verifyAuthor:  opts.VerifyCloudAuthor,
+		prNumber:      prNumber,
+		tag:           tag,
 	}
 	return b, nil
 }
@@ -166,6 +191,15 @@ func (b *Bitbucket) SourceLink(repoURL, commitSHA, path string, startLine int) s
 // Bitbucket has no minimize API, so BehaviorHideAndNew falls back to
 // delete-and-new.
 func (b *Bitbucket) PostComment(ctx context.Context, body string, behavior vcs.Behavior) (vcs.PostResult, error) {
+	if cloud, ok := b.api.(*cloudAPI); ok && cloud.revision != nil {
+		current, err := cloud.revisionCurrent(ctx)
+		if err != nil {
+			return vcs.PostResult{}, err
+		}
+		if !current {
+			return vcs.PostResult{SkipReason: "the Bitbucket pull request changed after analysis"}, nil
+		}
+	}
 	now := time.Now()
 	// Footer, not markdown comment: Bitbucket strips the [//]: <> () form the
 	// other providers hide their tag in.

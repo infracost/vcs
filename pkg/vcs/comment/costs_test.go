@@ -135,7 +135,7 @@ func TestUsageCostsMessage_HiddenWhenDashboardLinksHidden(t *testing.T) {
 func TestRunURL_EmptyWhenDashboardLinksHidden(t *testing.T) {
 	data := &Data{CloudEnabled: true, OrgSlug: "org", RepoID: "repo", RunID: "run", HideDashboardLinks: true}
 
-	if got := data.runURL(); got != "" {
+	if got := data.RunURL(); got != "" {
 		t.Errorf("expected no URL, got %q", got)
 	}
 }

@@ -129,24 +129,29 @@ func RenderWith(tmpl *template.Template, maxCommentSize int, unit SizeUnit, srcL
 	inputs := new(Inputs)
 	data.processProjectErrors(inputs)
 
-	finopsIndex := buildPolicyFailureIndex(data.FinOpsPolicyResults, data.PreviousFinOpsPolicyResults)
-	securityIndex := buildPolicyFailureIndex(data.SecurityPolicyResults, data.PreviousSecurityPolicyResults)
-	aiIndex := buildPolicyFailureIndex(data.AIPolicyResults, data.PreviousAIPolicyResults)
-	taggingIndex := buildTaggingFailureIndex(data.TaggingPolicyResults, data.PreviousTaggingPolicyResults)
+	var hasGuardrail bool
+	if data.CostEstimateOnly {
+		data.EnableEnvironmentalMetrics = false
+	} else {
+		finopsIndex := buildPolicyFailureIndex(data.FinOpsPolicyResults, data.PreviousFinOpsPolicyResults)
+		securityIndex := buildPolicyFailureIndex(data.SecurityPolicyResults, data.PreviousSecurityPolicyResults)
+		aiIndex := buildPolicyFailureIndex(data.AIPolicyResults, data.PreviousAIPolicyResults)
+		taggingIndex := buildTaggingFailureIndex(data.TaggingPolicyResults, data.PreviousTaggingPolicyResults)
 
-	hasGuardrail := data.processGovernance(inputs, srcLink, finopsIndex, securityIndex, aiIndex, taggingIndex)
-	data.processLLMCallSites(inputs, srcLink)
-	data.processFixedIssues(inputs, finopsIndex, securityIndex, aiIndex, taggingIndex)
-	data.processCostChangesAndBudgets(inputs)
+		hasGuardrail = data.processGovernance(inputs, srcLink, finopsIndex, securityIndex, aiIndex, taggingIndex)
+		data.processLLMCallSites(inputs, srcLink)
+		data.processFixedIssues(inputs, finopsIndex, securityIndex, aiIndex, taggingIndex)
+		data.processCostChangesAndBudgets(inputs)
+		if !hasGuardrail {
+			data.processPreexistingIssues(inputs, finopsIndex, securityIndex, aiIndex, taggingIndex)
+		}
+	}
 	data.processDisplayCosts(inputs, hasGuardrail)
 	data.processProjectCosts(inputs)
 	// Always built: the flat template does not print the details but does test
 	// the field, to say they were left out.
 	data.processProjectCostDetails(inputs)
 	hasDetails := emitsCostDetails(tmpl)
-	if !hasGuardrail {
-		data.processPreexistingIssues(inputs, finopsIndex, securityIndex, aiIndex, taggingIndex)
-	}
 
 	return renderWithTruncation(tmpl, inputs, maxCommentSize, unit, hasDetails, rewrite)
 }
@@ -335,7 +340,7 @@ func (data *Data) processDisplayCosts(inputs *Inputs, hasGuardrail bool) {
 		}
 	}
 
-	inputs.DisplayCosts = hasGuardrail || hasUnsupported || hasError || hasDiff
+	inputs.DisplayCosts = data.CostEstimateOnly || hasGuardrail || hasUnsupported || hasError || hasDiff
 	inputs.ExpandCosts = hasGuardrail
 	inputs.CostChangeSentence = formatCostChangeSentence(data)
 	inputs.CarbonWaterSummary = formatCarbonWaterSummary(data)
@@ -467,10 +472,10 @@ func (data *Data) processPreexistingIssues(inputs *Inputs, finopsIndex, security
 		return
 	}
 
-	repoURL := fmt.Sprintf("https://dashboard.infracost.io/org/%s/repos/%s?utm_source=pr_comment&utm_content=preexisting_issues",
-		data.OrgSlug, data.RepoID)
-	dashboardURL := fmt.Sprintf("https://dashboard.infracost.io/org/%s#leaderboard?utm_source=pr_comment&utm_content=org_leaderboard",
-		data.OrgSlug)
+	repoURL := fmt.Sprintf("%s/org/%s/repos/%s?utm_source=pr_comment&utm_content=preexisting_issues",
+		data.dashboardBaseURL(), data.OrgSlug, data.RepoID)
+	dashboardURL := fmt.Sprintf("%s/org/%s#leaderboard?utm_source=pr_comment&utm_content=org_leaderboard",
+		data.dashboardBaseURL(), data.OrgSlug)
 	const engineerGuideURL = "https://www.infracost.io/docs/infracost_cloud/engineer_guide/"
 
 	issueStr := fmt.Sprintf("are also [%d pre-existing issues]", remaining)
@@ -486,17 +491,24 @@ func (data *Data) processPreexistingIssues(inputs *Inputs, finopsIndex, security
 	)
 }
 
-// runURL returns the Infracost Cloud link to this run's dashboard page, or an
+func (data *Data) dashboardBaseURL() string {
+	if data.DashboardURL == "" {
+		return "https://dashboard.infracost.io"
+	}
+	return strings.TrimRight(data.DashboardURL, "/")
+}
+
+// RunURL returns the Infracost Cloud link to this run's dashboard page, or an
 // empty string when cloud is disabled, any required identifier is missing, or
 // dashboard links are hidden. Callers should not render a dashboard link when
 // this returns "".
-func (data *Data) runURL() string {
+func (data *Data) RunURL() string {
 	if !data.CloudEnabled || data.OrgSlug == "" || data.RepoID == "" || data.RunID == "" || data.HideDashboardLinks {
 		return ""
 	}
 	return fmt.Sprintf(
-		"https://dashboard.infracost.io/org/%s/repos/%s/runs/%s",
-		data.OrgSlug, data.RepoID, data.RunID,
+		"%s/org/%s/repos/%s/runs/%s",
+		data.dashboardBaseURL(), data.OrgSlug, data.RepoID, data.RunID,
 	)
 }
 
@@ -513,8 +525,8 @@ func (data *Data) pullRequestURL(utmContent string) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		"https://dashboard.infracost.io/org/%s/pulls/%s?utm_source=pr_comment&utm_content=%s",
-		data.OrgSlug, data.PullRequestID, utmContent,
+		"%s/org/%s/pulls/%s?utm_source=pr_comment&utm_content=%s",
+		data.dashboardBaseURL(), data.OrgSlug, data.PullRequestID, utmContent,
 	)
 }
 
